@@ -22,7 +22,7 @@
 | CPU hand-written programs | `make test-cpu-programs` | non-segmented 14 of 14, segmented 33 of 33 (register overlaps with address or source registers: LDA, POP, POPL, PUSH, PUSHL, EX, LDL, LDM, LDI, CPI, CPSI, INI, OUTI) |
 | CPU read data late in T3 | `make test-cpu-late-read` | PASS, segmented Z8001; memory and I/O drive the word only between T3's rise and fall: fetches, operands, a byte, IN, a cross-segment CALL and RET with refresh on, MREQ with /MI High and Low (the other level at the T3 rise and fall; /MO checked on the rise ending T3), the VI acknowledge, a read with two waits; at 2, 3 and 2,3,4 master clocks per CLK half, only in the master clock before the fall at 3 and 3,4,5, one kind of read at a time, plus normal memory and turbo; fails on any CPU simulation check; both mixed clockings fail as they must |
 | CPU cycle counts | `make test-cpu-cycles` | PASS, Z8002 45 of 45, segmented Z8001 38 of 38 (SS and SL direct and indexed addresses, CALL, RET, long words) |
-| MMU vectors | `make test-mmu` | 79 of 79, every record exact |
+| MMU vectors | `make test-mmu` | 85 of 85, every record exact |
 | MMU timing | `make test-mmu-timing` | 22 of 22 |
 | MMU DMASYNC hand-back | `make test-mmu-dmasync` | 210 of 210 at master:CLK 1, 2, 3, 5, 8 |
 | CPU and MMU on one CLK | `make test-cpu-mmu-clk` | PASS at master:CLK 2:1, 3:1, 4:1, 5:1, 7:1 and 2,3,2,4 (49 PA checks each, plus PA checks in every /AS-Low master clock), and 1:1 with both CLK pulses every master clock (94) |
@@ -57,7 +57,7 @@ utilization in those files, boundary flops included.
 | register file (two read ports, byte nonzero bits) | 2026-11-02 | 451 | 123 MHz |
 | ALU | 2026-10-27 | 205 | 101 MHz |
 | serial unit (multiply, divide, shifts on one adder and rotate) | 2026-11-02 | 658 | 72.4 MHz |
-| MMU (64 descriptors in four MLAB RAMs, 1,920 bits; A23:8 driven from the /AS fall; seed 1, slack 6.94 ns) | 2026-11-24 | 448 | 72.0 MHz |
+| MMU (64 descriptors in four MLAB RAMs, 1,920 bits; A23:8 driven from the /AS fall; seed 1, 332 registers, slack 7.37 ns) | 2026-11-29 | 451 | 74.3 MHz |
 | CIO (bus interface, register file, ports A/B/C, counter/timers, pattern match, interrupts, handshakes) | 2026-11-14 | 1,260 | 59.3 MHz |
 | SCC (every mode built; seeds 1-3: 1,927-1,935) | 2026-11-14 | 1,932 | 51.38 MHz, median of seeds 1-3 (setup slack at 48 MHz: 0.87-1.87 ns, hold 0.18 ns; worst: the latched address through a WR9 reset command into the hunt latch) |
 | CPU, Z8001 (the program ROMs in logic, the serial unit included; read data on the T3 fall; seed 1) | 2026-11-24 | 4,042 | 51.36 MHz, seed 1; seeds 2 and 3: 4,030 and 4,021 ALMs, 50.32 and 52.95 MHz (setup slack at 48 MHz: 1.36, 0.96, 1.95 ns, hold 0.13 ns; worst on seed 1: the execute unit's `k_q` into `match_q`) |
@@ -141,7 +141,7 @@ utilization in those files, boundary flops included.
 | CPU hand-written programs | 2 files: 14 non-segmented, 33 segmented tests | silicon schema; final state reasoned or the RTL's order, not captured |
 | CPU silicon | 2 files: 1202 non-segmented, 1072 segmented tests | captured on a Z8001 (MIT, `silicon/LICENSE`); 848 coverage captures not converted; DIV case 3 destination and S masked |
 | CPU cycle counts | 45 + 38 segmented | Z8002 35 `exact`, 10 `approx`; Z8001 35 `exact`, 3 `approx` |
-| MMU | 79 | |
+| MMU | 85 | |
 | FPU | 1382 pin + 20 Data Processor + 474 system + decode digests | 1 `X unsupported`; dp 15 MB, queue sweeps 18 MB |
 | CIO | 138 | 53 `X partial` |
 | SCC | 181 | 128 pure pin-seam (`F POKES 0`) |

@@ -12,7 +12,7 @@
 // change -- nothing else in the harness knows the hierarchy.
 //
 //   mode_reg sar dsc viol_type viol_sn viol_off isn ioffset
-//   bcsr trap_pending viol_captured addr_latched latched_st ack_pending
+//   bcsr trap_pending viol_captured viol_this_instr addr_latched latched_st ack_pending
 //   desc_bh[64] desc_bl[64] desc_lm[64] desc_at[64] desc_cpui desc_dmai
 //
 // If SEGT_n is a separately registered output in your RTL rather than
@@ -80,6 +80,7 @@ struct MmuAccess {
     void     ack() {
         top->rootp->z8010_mmu__DOT__trap_pending  = 0;
         top->rootp->z8010_mmu__DOT__viol_captured = 0;
+        top->rootp->z8010_mmu__DOT__viol_this_instr = 0;
         top->rootp->z8010_mmu__DOT__addr_latched  = 0;
         top->rootp->z8010_mmu__DOT__viol_type     = 0;
         top->rootp->z8010_mmu__DOT__ack_pending   = 0;
