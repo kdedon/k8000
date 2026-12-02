@@ -58,7 +58,7 @@ VBUILD := MAKEFLAGS= $(VERILATOR) --build-jobs $(VERILATOR_JOBS)
 
 .PHONY: all \
         lint lint-measure build test test-decode test-decode-table test-mc-table test-alu test-regfile test-serial test-refresh test-cpu \
-        test-cpu-combined test-cpu-timing test-cpu-cycles test-cpu-late-read test-seq-words test-abort-mreq test-seq-paths test-cond test-timing test-mclk cpu ladder clean help \
+        test-cpu-combined test-cpu-timing test-cpu-cycles test-cpu-late-read test-seq-words test-abort-mreq test-seq-paths test-blk-irq test-cond test-timing test-mclk cpu ladder clean help \
         gen check-gen
 all: build
 
@@ -120,7 +120,7 @@ build: $(CHIP_BUILD) $(OBJ)/tb_decode/tb_decode $(OBJ)/tb_decode_table/tb_decode
        $(OBJ)/tb_cpu_z8001/tb_cpu_z8001 $(OBJ)/tb_cpu_z8002/tb_cpu_z8002 \
        $(OBJ)/tb_cpu_z8003/tb_cpu_z8003 $(OBJ)/tb_cpu_z8004/tb_cpu_z8004 \
        $(OBJ)/tb_cpu_timing/tb_cpu_timing $(OBJ)/tb_cpu_cycles/tb_cpu_cycles $(OBJ)/tb_seq_words/tb_seq_words $(OBJ)/tb_abort_mreq/tb_abort_mreq \
-       $(OBJ)/tb_seq_paths/tb_seq_paths $(OBJ)/tb_cond/tb_cond \
+       $(OBJ)/tb_seq_paths/tb_seq_paths $(OBJ)/tb_cond/tb_cond $(OBJ)/tb_blk_irq/tb_blk_irq $(OBJ)/tb_blk_irq_z8001/tb_blk_irq_z8001 \
        $(OBJ)/tb_cpu_timing_z8001/tb_cpu_timing_z8001 $(OBJ)/tb_cpu_cycles_z8001/tb_cpu_cycles_z8001 $(OBJ)/tb_seq_paths_z8001/tb_seq_paths_z8001 \
        $(OBJ)/tb_cpu_late_read/tb_cpu_late_read
 
@@ -196,7 +196,12 @@ $(OBJ)/tb_seq_paths/tb_seq_paths: $(CPU_SRCS) tb/k800x_cpu/tb_seq_paths.sv
 	$(VBUILD) --binary --timing $(VFLAGS) $(TB_W) --Mdir $(dir $@) --top-module tb_seq_paths \
 	  $(CPU_SRCS) tb/k800x_cpu/tb_seq_paths.sv -o tb_seq_paths >$(dir $@)build.log 2>&1 || (cat $(dir $@)build.log; exit 1)
 
-# The same three benches on a segmented Z8001.
+$(OBJ)/tb_blk_irq/tb_blk_irq: $(CPU_SRCS) tb/k800x_cpu/tb_blk_irq.sv
+	@mkdir -p $(dir $@)
+	$(VBUILD) --binary --timing $(VFLAGS) $(TB_W) --Mdir $(dir $@) --top-module tb_blk_irq \
+	  $(CPU_SRCS) tb/k800x_cpu/tb_blk_irq.sv -o tb_blk_irq >$(dir $@)build.log 2>&1 || (cat $(dir $@)build.log; exit 1)
+
+# The same four benches on a segmented Z8001.
 define SEG_BUILD
 $(OBJ)/$(1)_z8001/$(1)_z8001: $(CPU_SRCS) $(2) tb/k800x_cpu/$(1).sv
 	@mkdir -p $$(dir $$@)
@@ -206,6 +211,7 @@ endef
 $(eval $(call SEG_BUILD,tb_cpu_timing,tb/common/z8000_bus_monitor.sv))
 $(eval $(call SEG_BUILD,tb_cpu_cycles,))
 $(eval $(call SEG_BUILD,tb_seq_paths,))
+$(eval $(call SEG_BUILD,tb_blk_irq,))
 
 $(OBJ)/tb_cond/tb_cond: rtl/k800x_cpu/z8000_cond.sv tb/k800x_cpu/tb_cond.sv
 	@mkdir -p $(dir $@)
@@ -227,7 +233,7 @@ $(eval $(call CPU_BUILD,z8003,1,1,Z8003))
 $(eval $(call CPU_BUILD,z8004,0,1,Z8004))
 
 # ---- run -------------------------------------------------------------------
-test: check-gen test-decode test-decode-table test-mc-table test-alu test-regfile test-serial test-refresh test-cpu test-cpu-combined test-cpu-timing test-cpu-cycles test-cpu-late-read test-seq-words test-abort-mreq test-seq-paths test-cond $(CHIP_TEST) test-mclk
+test: check-gen test-decode test-decode-table test-mc-table test-alu test-regfile test-serial test-refresh test-cpu test-cpu-combined test-cpu-timing test-cpu-cycles test-cpu-late-read test-seq-words test-abort-mreq test-seq-paths test-blk-irq test-cond $(CHIP_TEST) test-mclk
 
 # Spec-timing ladder: everything that checks the datasheet's timing rather than
 # equality with the vectors.
@@ -295,6 +301,10 @@ test-abort-mreq: $(OBJ)/tb_abort_mreq/tb_abort_mreq
 test-seq-paths: $(OBJ)/tb_seq_paths/tb_seq_paths $(OBJ)/tb_seq_paths_z8001/tb_seq_paths_z8001
 	@scripts/run_sv_bench.sh $(OBJ)/tb_seq_paths/tb_seq_paths
 	@scripts/run_sv_bench.sh $(OBJ)/tb_seq_paths_z8001/tb_seq_paths_z8001
+
+test-blk-irq: $(OBJ)/tb_blk_irq/tb_blk_irq $(OBJ)/tb_blk_irq_z8001/tb_blk_irq_z8001
+	@scripts/run_sv_bench.sh $(OBJ)/tb_blk_irq/tb_blk_irq
+	@scripts/run_sv_bench.sh $(OBJ)/tb_blk_irq_z8001/tb_blk_irq_z8001
 
 test-cond: $(OBJ)/tb_cond/tb_cond
 	@scripts/run_sv_bench.sh $(OBJ)/tb_cond/tb_cond

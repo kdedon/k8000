@@ -42,7 +42,7 @@ make test-cpu-late-read # memory and I/O drive read data only between T3's rise 
 make test-decode        # the decode ROM against decode.vec
 make test-decode-table  # the decode ROM against z8000_decode_table.txt
 make test-mc-table      # the machine-cycle ROM against z8000_mc_table.txt
-make test-alu | test-regfile | test-serial | test-refresh | test-seq-words | test-abort-mreq | test-seq-paths | test-cond
+make test-alu | test-regfile | test-serial | test-refresh | test-seq-words | test-abort-mreq | test-seq-paths | test-blk-irq | test-cond
 make test-cpu-silicon   # programs captured on a physical Z8001
 make test-cpu-programs  # hand-written programs in the silicon schema
 ```
@@ -229,6 +229,7 @@ vectors (`<TestName>.*.vec`) or the tb_cpu tolerance.
 | 52 | Extended-instruction templates: bit 3 of the first word's direction field (bits 3:2) selects a CPU write cycle in every template: memory 01 = EPU <- memory, 11 = memory <- EPU; registers 00 = CPU <- EPU, 10 = EPU <- CPU; flags 00 = FCW <- EPU, 10 = EPU <- FCW, 01 = internal | TM Mar81 6-167..6-170 (PDF 220-223) | SPEC; unlisted encodings OPEN | memory 00/10 and flags 11 are unlisted: the same bit is applied (flags 11 as internal) |
 | 53 | Skipped refreshes: one coming due with the bus granted or in a wait state is skipped; the refreshes then owed (two at most) go out back to back from the first boundary after, two clocks after /BUSACK rises or the clock after the waited cycle (tail included), ahead of the next cycle even a data cycle of the same instruction. Jan83 TM 8.3: "When the CPU regains control of the bus, or when the WAIT line is deactivated, it immediately issues the skipped refresh cycles." | TM Jan83 8-1, 8-2 (PDF 246-247); TM Mar81 8-1 (PDF 232, WAIT sense misprinted); Fawcett p.48 (PDF 59) | SPEC; clock placement INFERRED | a refresh or bus hold between a block, compare, translate or block I/O element's cycles leaves the element's pointer, count and compare steps where they were. TestRefreshSkippedBusGrant, TestRefreshSkippedWait, TestRefreshSkippedAnyCycle, TestRefreshSkippedBlock, TestRefreshSkippedLDIR, TestRefreshTwoSkipped |
 | 54 | Flag transfer lane: Load FCW from EPU takes FCW bits 7:2 from AD7:AD0 and ignores AD15:AD8; Load EPU from FCW drives them on AD7:AD0, B/W High. Register transfers are words | TM Jan83 9-8, 6-174 (PDF 255, 235) | SPEC | TestEPAFlagByteLane (the EPU drives different bytes on the two halves) |
+| 55 | Single block, string, translate and block I/O forms are one instruction: a request pending during one is taken after it, pushing the next instruction's address, the element run once; repeat forms are interrupted between elements, pushing their own | TM Jan83 6-11 (PDF 70); 6-60, 6-84, 6-85 (PDF 119, 143-144) | SPEC | `make test-blk-irq` (INIB, OUTIB, LDIB, CPIB; LDIRB, INIRB; /NVI, /VI, /NMI from every clock) |
 
 ## Known gaps
 

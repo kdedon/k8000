@@ -14,6 +14,7 @@
 | Instruction word capture | `make test-seq-words` | PASS, 17 cases (address register and words 1, 2) |
 | MREQ in an aborted IF1 | `make test-abort-mreq` | PASS, Z8003: /MO held when /ABORT kills MREQ's IF1, Low without the abort |
 | Program paths and repeats | `make test-seq-paths` | PASS, 20 cases on Z8002 and segmented Z8001 (JP/RET cc taken and not taken, shift counts, LDM counts and lengths) |
+| Interrupts against block forms | `make test-blk-irq` | PASS, 918 cases, Z8002 and segmented Z8001 (single forms taken after the instruction, repeat forms between elements) |
 | Condition codes | `make test-cond` | PASS, 256 checks (16 codes, every C Z S P/V) |
 | CPU vectors | `make test-cpu` | 3078 pass, 0 fail, 0 skip (Z8001 1298, Z8002 1758, Z8003 7, Z8004 15) |
 | CPU vectors, CLK rise and fall in one master clock | `make test-cpu-combined` | 3078 pass, 0 fail, 0 skip, at record pairs of 1, 2 and 1,2,1,3 master clocks |
