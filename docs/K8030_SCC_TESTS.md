@@ -4,13 +4,16 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (181 files from 104 tests); make fragment
+`vectors/k8030_scc/*.vec` (186 files from 109 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
 Data Book (Z8030/Z8530 spec, pp.253-288; "1988 DB"); Zilog SCC/ESCC User
 Manual UM0109 ("UM", printed folios); Z8030 Technical Manual 00-2057-03
 (1986).
+UM has two editions here: older rows cite UM010902 by sequential page;
+the copy on disk is UM010901-0601, cited as "UM010901 PDF p.N (printed
+C-P)" with chapter-page folios.
 
 ## How to run
 
@@ -43,6 +46,8 @@ END
 ```
 
 `X unsupported <reason>` before the first `T` means SKIP; no file has one.
+Some hand-built vectors list only part of the register inventory in `F`;
+only listed fields are compared.
 
 `T <in:6hex> <in_AD:2hex> <out:5hex> <out_AD:2hex>`
 
@@ -103,7 +108,7 @@ hardware-reset state, which is also the RTL's power-up state.
 
 ## What is covered
 
-181 files from 104 tests, all PASS. 128 are pure pin vectors (`F POKES
+186 files from 109 tests, all PASS. 133 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -113,6 +118,7 @@ alone is 40, one per phase offset).
 | resets | TestPins_HardwareResetViaASDS, TestPins_BriefASDSOverlapIsNotReset, TestPins_WR9Resets, TestPins_WR9HardwareResetKeepsShiftRight |
 | interrupts and acknowledge | TestTickPinsINTOnRxAvailable, TestTickPinsINTACKVector, TestTickPinsIEIBlocksINTACK, TestINTACKVectorFloatsAtDSRise, TestG81_12_IEOIntackAndDLC, TestW2_19_NVFloatsADDuringINTACK (2), TestTickPinsRXInterruptUnderALConfig, TestPins_TxInterrupt, TestPins_RxInterruptINTACKAndIUS, TestPins_RxIntFirstCharOneShot, TestPins_RR3RxIPFollowsInterrupt (2), TestPins_AckTakesOnlyASLatchedRequest, TestPins_IEILowHoldsINT, TestPins_RR2BStatusAfterNVAck, TestPins_RR2BPollingMIEOff |
 | ext/status, modem | TestPins_ExtStatusDCD, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold |
+| Local Loopback, Auto Echo | TestPins_LocalLoopbackAsync, TestPins_LocalLoopbackCTSInterrupt, TestPins_AutoEchoAsync, TestPins_AutoEchoDCDGates, TestPins_LoopbackAndEchoBoth |
 | BRG and clock mux | TestPins_BRGTimeConstant (2), TestPins_BRGTimeConstantAtReload, TestPins_BRGChannelResetKeepsCount, TestPins_BRGHardwareResetLoadClock, TestPins_BRGRestartResumesCount, TestPins_BRGStartUp, TestPins_TRxCOutBRG, TestG81_8_BRGSourceRTxC, TestG81_8_ClockMuxRouting (2) |
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3) |
 | async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx |
@@ -146,7 +152,10 @@ alone is 40, one per phase offset).
 10. Async receive: midpoint sampling, glitch filter, 3-deep FIFO, error
     FIFO, sticky latch, special receive, one-shot.
 11. TestG81_8_*: /RTxC and /TRxC as bit clock and BRG source.
-12. TestPins_LoopbackTxToRx.
+12. TestPins_LoopbackTxToRx, then the WR14 test modes:
+    TestPins_LocalLoopbackAsync, TestPins_LocalLoopbackCTSInterrupt,
+    TestPins_AutoEchoAsync, TestPins_AutoEchoDCDGates,
+    TestPins_LoopbackAndEchoBoth.
 13. SDLC, byte sync, DPLL and encodings.
 
 ### Behaviour the vectors encode
@@ -195,13 +204,17 @@ source is silent; the reading taken is stated.
 | 20 | one access per /AS | Technical Manual 3.1.2 ("the coincidence of CS1 HIGH and DS LOW latches the write data") reads as per /DS; 3.1.3 asks for "only one DS per acknowledge cycle" | INFERRED | the first /DS rise after an /AS spends the select; a further /DS without a new /AS does nothing. TestTickPinsOneAccessPerAS, TestPins_StrayDSIgnored |
 | 21 | /INT needs IEI High; acknowledge takes only the /AS-latched request | UM 2.4.5.1, Technical Manual 4.2: /INT Low "only if ... no higher-priority interrupt is being serviced (IEI is High)"; UM: "no additional interrupt requests during an Interrupt Acknowledge cycle" | SPEC | `int_latch <= int_pending & iei` at the /AS rise; a request arising later waits for the next /AS. TestPins_IEILowHoldsINT, TestPins_AckTakesOnlyASLatchedRequest, `make test-scc-iack` |
 | 22 | WR9 Force Hardware Reset and Shift Right/Left | UM p.160, p.21 | SPEC | WR9 keeps the Shift Right/Left bit; only the /AS+/DS reset forces Shift Left. TestPins_WR9HardwareResetKeepsShiftRight |
+| 23 | Local Loopback (WR14 D4) | For: UM010901 PDF p.60 (printed 2-41) 2.6.1 and Fig 2-35; UM010901 PDF p.127 (printed 5-20) 5.2.17 D4; TM PDF p.73-74 (printed 6-8, 6-9) 6.8 and Fig 6-10. Against: the D3 text of UM010901 PDF p.127 (printed 5-20) 5.2.17 and TM PDF p.92 (printed 7-17) 7.1.15, "the TxD pin is connected to RxD as in Local Loopback mode"; 1988 DB PDF p.235 (printed 228), "TxD is RxD" | INFERRED (four texts and both figures against three texts) | transmitter to receiver with no delay, TxD keeps the transmitter, RxD only to the DPLL, /CTS and /DCD not enables; Send Break reaches the receiver (inferred). TestPins_LocalLoopbackAsync: the TestPins_LoopbackTxToRx stimulus without the wire, RxD Low for 600 records, Auto Enables on with both pins High; same pins and reads. TestPins_LocalLoopbackCTSInterrupt: a /CTS fall still raises the ext/status interrupt (/INT Low at the next /AS rise, RR0 64) |
+| 24 | Auto Echo (WR14 D3), alone and with D4 | UM010901 PDF p.60 (printed 2-41) 2.6.2 and Fig 2-36; UM010901 PDF p.127 (printed 5-20) 5.2.17 D3; UM010901 PDF p.114 (printed 5-7) 5.2.4 WR3 D5; TM PDF p.73-74 (printed 6-8, 6-9) 6.8 and Fig 6-11; 1988 DB PDF p.235 (printed 228) | SPEC (Send Break: INFERRED) | TxD = RxD in the same record, receiver on RxD, transmitter unseen; Send Break never reaches TxD (inferred from WR5 D4 "regardless of any data being transmitted" against D3 "Transmitted data is never seen inside or outside the SCC"); /CTS never gates, /DCD gates unless D4 is set too. TestPins_AutoEchoAsync and TestPins_LoopbackAndEchoBoth (RxD carries 5A, C3, the transmitter 47, 4F). In TestPins_AutoEchoDCDGates, RR0 = 44 (Tx buffer empty with /CTS High under Auto Enables) shows /CTS is ignored; RR1 07 shows both characters left |
 
 ## Known gaps
 
-* Rows 1, 5, 15, 16 OPEN; row 20 INFERRED.
+* Rows 1, 5, 15, 16 OPEN; rows 20 and 23 INFERRED.
 * Not built: SDLC Loop in FM, the sync-mode loop (WR10 D1 outside SDLC),
   /SYNC as an output in SDLC and as an input in async, parity in SDLC,
   Zero Count, the DTR/REQ request and the /W//REQ pins.
+* Local Loopback and Auto Echo are vectored in async x16 only: no sync,
+  SDLC or x1 coded case, no Send Break in either mode, no /DCD toggle.
 * Not audited against the sources: SDLC, byte sync and the DPLL (the
   vectors exist and pass; no ledger rows yet).
 * The RTL takes asynchronous inputs in-domain to keep lockstep; a system

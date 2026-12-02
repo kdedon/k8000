@@ -29,7 +29,7 @@
 | CIO vectors | `make test-cio` | 138 of 138 (53 partial) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |
 | CIO daisy-chain acknowledge | `make test-cio-iack` | 10 of 10 |
-| SCC vectors | `make test-scc` | 181 of 181 |
+| SCC vectors | `make test-scc` | 186 of 186 |
 | SCC timing | `make test-scc-timing` | 15 of 15 |
 | SCC daisy-chain acknowledge | `make test-scc-iack` | 11 of 11 |
 | SCC async receive, sender off rate | `make test-scc-async-rx` | 14 of 14 (-3% to +3%, one and two stop bits; +/-10% fails as it must) |
@@ -59,7 +59,7 @@ utilization in those files, boundary flops included.
 | serial unit (multiply, divide, shifts on one adder and rotate) | 2026-11-02 | 658 | 72.4 MHz |
 | MMU (64 descriptors in four MLAB RAMs, 1,920 bits; A23:8 driven from the /AS fall; seed 1, 332 registers, slack 7.37 ns) | 2026-11-29 | 451 | 74.3 MHz |
 | CIO (bus interface, register file, ports A/B/C, counter/timers, pattern match, interrupts, handshakes) | 2026-11-14 | 1,260 | 59.3 MHz |
-| SCC (every mode built; seeds 1-3: 1,927-1,935) | 2026-11-14 | 1,932 | 51.38 MHz, median of seeds 1-3 (setup slack at 48 MHz: 0.87-1.87 ns, hold 0.18 ns; worst: the latched address through a WR9 reset command into the hunt latch) |
+| SCC (every mode built, Local Loopback and Auto Echo included; seed 1, 981 registers) | 2026-12-01 | 1,938 | 50.38 MHz, seed 1 (setup slack at 48 MHz: 0.98 ns, hold 0.17 ns; worst: `as_q` into channel B's transmit CRC) |
 | CPU, Z8001 (the program ROMs in logic, the serial unit included; read data on the T3 fall; seed 1) | 2026-11-24 | 4,042 | 51.36 MHz, seed 1; seeds 2 and 3: 4,030 and 4,021 ALMs, 50.32 and 52.95 MHz (setup slack at 48 MHz: 1.36, 0.96, 1.95 ns, hold 0.13 ns; worst on seed 1: the execute unit's `k_q` into `match_q`) |
 | FPU Data Processor alone (`fpudp`; F0-F7 in an MLAB) | 2026-11-14 | 1,958 | 52.8 MHz (setup slack at 48 MHz: 1.89 ns; worst: the microprogram counter through the ROM into the working significand) |
 | FPU, whole chip (`fpu`: F0-F7, FOP1 and FOP2 in one 16 x 80 MLAB, row 10 also holding the running operation's bus operand while a queued instruction needs the buffer; seeds 1-3: 2,733-2,758; no M10K, no DSP) | 2026-11-15 | 2,736 | 53.85 MHz, median of seeds 1-3 (setup slack at 48 MHz: 1.16-2.61 ns, hold 0.13 ns; worst: the microprogram counter through the ROM into the working significand) |
@@ -83,9 +83,10 @@ utilization in those files, boundary flops included.
   pattern match, interrupts and the daisy chain. /AS and /DS Low together
   reset it.
 - SCC: async, SDLC, SDLC Loop (NRZ, NRZI), monosync, bisync, external sync,
-  BRG, DPLL, NRZ/NRZI/FM coding, interrupts and the daisy chain. /AS and
-  /DS Low together reset it. A system top passes RxD, /RTxC, /TRxC, /SYNC,
-  /DCD, /CTS and the bus strobes through 2-flop synchronisers.
+  BRG, DPLL, NRZ/NRZI/FM coding, Local Loopback and Auto Echo, interrupts
+  and the daisy chain. /AS and /DS Low together reset it. A system top
+  passes RxD, /RTxC, /TRxC, /SYNC, /DCD, /CTS and the bus strobes through
+  2-flop synchronisers.
 - FPU: Interface Processor (snoop, transfers, FLDCTL and the list forms,
   one-deep queue, /BSY in No Overlap and Intermediate, traps, acknowledge)
   and a microprogrammed Data Processor (every arithmetic, compare,
@@ -144,4 +145,4 @@ utilization in those files, boundary flops included.
 | MMU | 85 | |
 | FPU | 1382 pin + 20 Data Processor + 474 system + decode digests | 1 `X unsupported`; dp 15 MB, queue sweeps 18 MB |
 | CIO | 138 | 53 `X partial` |
-| SCC | 181 | 128 pure pin-seam (`F POKES 0`) |
+| SCC | 186 | 133 pure pin-seam (`F POKES 0`) |
