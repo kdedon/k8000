@@ -14,7 +14,7 @@
 | Instruction word capture | `make test-seq-words` | PASS, 17 cases (address register and words 1, 2) |
 | MREQ in an aborted IF1 | `make test-abort-mreq` | PASS, Z8003 and Z8004, 17 cases each: /ABORT at the T2 sample alone (with and without waits), at the first, middle, fourth and last of five Low /WAIT samples, or held, with /MI High or Low and with /STOP: /MI unsampled, /MO held, the next IF1 at the word after MREQ on time; MREQ runs without the abort, with it after the waits, and with it at the first wait sample but no waits |
 | Program paths and repeats | `make test-seq-paths` | PASS, 20 cases on Z8002 and segmented Z8001 (JP/RET cc taken and not taken, shift counts, LDM counts and lengths) |
-| Interrupts against block forms | `make test-blk-irq` | PASS, 918 cases, Z8002 and segmented Z8001 (single forms taken after the instruction, repeat forms between elements) |
+| Interrupts against block forms | `make test-blk-irq` | PASS, 7578 runs each on Z8002 and segmented Z8001: 46 forms, /NVI, /VI, /NMI from every clock; each run ends as the uninterrupted one (registers, flags, memory, OUT data); the last request taken after the instruction is the one seen as its closing internal cycle's third clock opens (T3 and the penultimate clock alike on these forms); single forms taken after the instruction, repeat forms at the first element end after the request |
 | Condition codes | `make test-cond` | PASS, 256 checks (16 codes, every C Z S P/V) |
 | CPU vectors | `make test-cpu` | 3078 pass, 0 fail, 0 skip (Z8001 1298, Z8002 1758, Z8003 7, Z8004 15) |
 | CPU vectors, CLK rise and fall in one master clock | `make test-cpu-combined` | 3078 pass, 0 fail, 0 skip, at record pairs of 1, 2 and 1,2,1,3 master clocks |
