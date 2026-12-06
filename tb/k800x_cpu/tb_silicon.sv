@@ -1,6 +1,7 @@
 // tb_silicon -- replays silicon vectors (K8000VEC 1 silicon) on a Z8001:
 // programs captured on a physical Z8001, judged by the final state it
-// dumped and, where recorded, its bus trace and instruction clock count.
+// dumped, where captured, and its bus trace and instruction clock count,
+// where recorded.
 //
 // The board is the capture rig's: 8 KiB of RAM indexed by {SN0, AD[11:0]}
 // (AD[15:12] and SN[6:1] alias), I/O ports 0x0100-0x010F as twelve 16-bit
@@ -139,10 +140,10 @@ module tb_silicon
     if (clk_rise && running && gate) n_icc <= n_icc + 1;
 
   // ---- the vectors -------------------------------------------------------------
-  string vec, line, name, s_rw, s_bw, s_io, s_seg, s_st, s_v, s_m, field;
-  int fd, code, i, limit, n_test, n_pass, n_fail, n_end, n_bad, lineno;
-  int unsigned a, v, m, dump_regs, dump_fcw, exp_icc;
-  bit verbose, in_test, have_icc;
+  string vec, line, name, w0, w1;
+  int fd, code, i, limit, n_test, n_pass, n_fail, n_end, n_bad, lineno, n_full, n_trace;
+  int unsigned a, v, dump_regs, dump_fcw, exp_icc;
+  bit verbose, in_test, have_icc, have_final;
   // expectations
   logic [15:0] x_reg [0:15];
   logic [15:0] x_regm [0:15];
@@ -158,6 +159,41 @@ module tb_silicon
   logic [15:0] xt_data [0:TMAX-1];
   int          xt_f [0:TMAX-1][0:4];      // rw bw io seg st; -1 = not recorded
   int          n_xt;
+
+  // Parsing stops at the first bad line; RESULT FAIL is its only result.
+  bit    vec_bad;
+  string tk [$];
+  task automatic bad_line(input string why);
+    if (!vec_bad) $display("RESULT FAIL  tb_silicon  %s:%0d: %s: %s", vec, lineno + 1, why, line);
+    vec_bad = 1'b1;
+  endtask
+
+  function automatic void split(input string l);
+    string t;
+    tk.delete();
+    t = "";
+    for (int k = 0; k < l.len(); k++)
+      if (l[k] == " " || l[k] == "\t" || l[k] == "\n" || l[k] == "\r") begin
+        if (t.len() != 0) tk.push_back(t);
+        t = "";
+      end else t = {t, l[k]};
+    if (t.len() != 0) tk.push_back(t);
+  endfunction
+
+  // 1 to n hex digits, nothing else (no x or z).
+  function automatic bit hexok(input string t, input int n);
+    if (t.len() < 1 || t.len() > n) return 1'b0;
+    for (int k = 0; k < t.len(); k++)
+      if (!((t[k] >= "0" && t[k] <= "9") || (t[k] >= "a" && t[k] <= "f") || (t[k] >= "A" && t[k] <= "F")))
+        return 1'b0;
+    return 1'b1;
+  endfunction
+
+  function automatic bit decok(input string t);
+    if (t.len() < 1 || t.len() > 9) return 1'b0;
+    for (int k = 0; k < t.len(); k++) if (t[k] < "0" || t[k] > "9") return 1'b0;
+    return 1'b1;
+  endfunction
 
   task automatic note(input string msg);
     if (n_bad < 8) $display("FAIL %s  %s", name, msg);
@@ -199,10 +235,12 @@ module tb_silicon
         note($sformatf("IO %0h want %04h got %04h", x_io[k], x_iov[k], ioreg[x_io[k]]));
     if (n_xt != 0) begin
       if (n_ot != n_xt) note($sformatf("trace length want %0d got %0d", n_xt, n_ot));
+      if (n_xt > TMAX || n_ot > TMAX) note($sformatf("trace past %0d cycles not compared", TMAX));
       for (int k = 0; k < n_xt && k < n_ot && k < TMAX; k++) begin
         f = "";
         if (ot_addr[k] != xt_addr[k] || ot_data[k] != xt_data[k]
-            || xt_f[k][0] != int'(ot_bits[k][0]) || xt_f[k][1] != int'(ot_bits[k][1])
+            || xt_f[k][0] != int'(ot_bits[k][0])
+            || (xt_f[k][1] >= 0 && xt_f[k][1] != int'(ot_bits[k][1]))
             || xt_f[k][2] != int'(ot_bits[k][2])
             || (xt_f[k][3] >= 0 && xt_f[k][3] != int'(ot_bits[k][3]))
             || (xt_f[k][4] >= 0 && xt_f[k][4] != int'(ot_st[k]))) begin
@@ -214,7 +252,10 @@ module tb_silicon
       end
     end
     if (have_icc && n_icc != exp_icc) note($sformatf("ICC want %0d got %0d", exp_icc, n_icc));
+    if (!have_final && n_xt == 0) note("nothing compared");
     n_test++;
+    if (have_final) n_full++;
+    else if (n_xt != 0) n_trace++;
     if (n_bad == 0) begin n_pass++; if (verbose) $display("PASS %s", name); end
     else n_fail++;
   endtask
@@ -227,95 +268,139 @@ module tb_silicon
     for (i = 0; i < 4096; i++) begin base[i] = 16'h0000; mem[i] = 16'h0000; end
     c_addr = 16'h0; c_st = 4'h0; c_sn = 1'b0; c_rw = 1'b1; c_bw = 1'b0; c_mreq = 1'b1;
     a_addr = 16'h0; c_wdata = 16'h0; n_icc = 0; n_ot = 0;
-    if (!$value$plusargs("vec=%s", vec)) begin $display("RESULT FAIL  tb_silicon  no +vec"); $finish; end
+    n_test = 0; n_pass = 0; n_fail = 0; n_full = 0; n_trace = 0; n_end = -1; in_test = 0; lineno = 0;
+    dump_regs = 0; dump_fcw = 0; vec_bad = 1'b0; fd = 0;
     if (!$value$plusargs("limit=%d", limit)) limit = 200000;
     verbose = $test$plusargs("verbose");
-    fd = $fopen(vec, "r");
-    if (fd == 0) begin $display("RESULT FAIL  tb_silicon  cannot open %s", vec); $finish; end
-    n_test = 0; n_pass = 0; n_fail = 0; n_end = -1; in_test = 0; lineno = 0;
-    dump_regs = 0; dump_fcw = 0;
-    code = $fgets(line, fd);
-    if (line != "K8000VEC 1 silicon\n") begin $display("RESULT FAIL  tb_silicon  %s: not a silicon vector", vec); $finish; end
-    while (!$feof(fd)) begin
+    if (!$value$plusargs("vec=%s", vec)) begin $display("RESULT FAIL  tb_silicon  no +vec"); vec_bad = 1'b1; end
+    else begin
+      fd = $fopen(vec, "r");
+      if (fd == 0) begin $display("RESULT FAIL  tb_silicon  cannot open %s", vec); vec_bad = 1'b1; end
+      else begin
+        code = $fgets(line, fd);
+        if (line != "K8000VEC 1 silicon\n") begin
+          $display("RESULT FAIL  tb_silicon  %s: not a silicon vector", vec); vec_bad = 1'b1;
+        end
+      end
+    end
+    while (!vec_bad && !$feof(fd)) begin
       code = $fgets(line, fd);
       lineno++;
-      if (code == 0 || line.len() < 2 || line[0] == "#") continue;
-      case (line[0])
-        "v": ;
-        "d": code = $sscanf(line, "dump %h %h", dump_regs, dump_fcw);
-        "t": begin
-          code = $sscanf(line, "test %s", name);
+      if (code == 0) continue;
+      split(line);
+      if (tk.size() == 0) continue;
+      w0 = tk[0];
+      w1 = (tk.size() > 1) ? tk[1] : "";
+      if (w0[0] == "#") continue;
+      if (line[line.len() - 1] == "\n") line = line.substr(0, line.len() - 2);
+      if (tk[0] == "variant") begin
+        if (tk.size() != 2 || n_test != 0 || in_test) bad_line("malformed");
+        else if (tk[1] != "Z8001") bad_line("not a Z8001 file");
+      end else if (tk[0] == "dump") begin
+        if (tk.size() != 3 || !hexok(tk[1], 4) || !hexok(tk[2], 4)) bad_line("malformed");
+        else begin dump_regs = tk[1].atohex(); dump_fcw = tk[2].atohex(); end
+      end else if (tk[0] == "test") begin
+        if (tk.size() != 2 || in_test) bad_line("malformed");
+        else begin
+          name = tk[1];
           for (i = 0; i < 4096; i++) mem[i] = base[i];
           for (i = 0; i < 16; i++) begin
             seq_n[i] = 0; seq_pos[i] = 0; x_reg[i] = 16'h0; x_regm[i] = 16'h0;
           end
-          n_xm = 0; n_xio = 0; n_xt = 0; have_fcw = 0; have_icc = 0; in_test = 1;
+          n_xm = 0; n_xio = 0; n_xt = 0; have_fcw = 0; have_icc = 0; have_final = 0; in_test = 1;
         end
-        "M": begin
-          code = $sscanf(line, "M %h %h", a, v);
-          if (in_test) mem[a[12:1]] = v[15:0]; else base[a[12:1]] = v[15:0];
+      end else if (tk[0] == "M") begin
+        if (tk.size() != 3 || !hexok(tk[1], 4) || !hexok(tk[2], 4)) bad_line("malformed");
+        else begin
+          a = tk[1].atohex(); v = tk[2].atohex();
+          if (a >= 32'h2000 || a[0]) bad_line("address outside the RAM or odd");
+          else if (in_test) mem[a[12:1]] = v[15:0];
+          else if (n_test != 0) bad_line("base image after the first test");
+          else base[a[12:1]] = v[15:0];
         end
-        "P": begin code = $sscanf(line, "P %h %h", a, v); ioreg[a[3:0]] = v[15:0]; end
-        "Q": begin
-          code = $sscanf(line, "Q %h %h", a, v);
-          ioseq[a[3:0]][seq_n[a[3:0]]] = v[15:0];
-          seq_n[a[3:0]] = seq_n[a[3:0]] + 1;
-        end
-        "F": begin
-          code = $sscanf(line, "F %s %s %s", field, s_v, s_m);
-          if (field == "FCW") begin
-            code = $sscanf(line, "F FCW %h %h", v, m);
-            x_fcw = v[15:0]; x_fcwm = m[15:0]; have_fcw = 1;
-          end else if (field == "MEM") begin
-            code = $sscanf(line, "F MEM %h %h", a, v);
-            x_maddr[n_xm] = a[15:0]; x_mval[n_xm] = v[15:0]; n_xm++;
-          end else if (field == "IO") begin
-            code = $sscanf(line, "F IO %h %h", a, v);
-            x_io[n_xio] = a; x_iov[n_xio] = v[15:0]; n_xio++;
-          end else if (field == "ICC") begin
-            code = $sscanf(line, "F ICC %d", exp_icc); have_icc = 1;
-          end else if (field[0] == "R") begin
-            code = $sscanf(field.substr(1, field.len() - 1), "%d", a);
-            if (s_v == "----") x_regm[a] = 16'h0000;
-            else begin
-              code = $sscanf(line, "F %s %h %h", field, v, m);
-              x_reg[a] = v[15:0];
-              x_regm[a] = (code == 3) ? m[15:0] : 16'hFFFF;
-            end
-          end else begin
-            $display("RESULT FAIL  tb_silicon  %s:%0d: unknown F field %s", vec, lineno + 1, field); $finish;
+      end else if (tk[0] == "P" || tk[0] == "Q") begin
+        if (tk.size() != 3 || !hexok(tk[1], 1) || !hexok(tk[2], 4) || !in_test) bad_line("malformed");
+        else begin
+          a = tk[1].atohex(); v = tk[2].atohex();
+          if (a >= 12) bad_line("no such I/O register");
+          else if (tk[0] == "P") ioreg[a[3:0]] = v[15:0];
+          else if (seq_n[a[3:0]] >= 4) bad_line("more than 4 scripted reads");
+          else begin
+            ioseq[a[3:0]][seq_n[a[3:0]]] = v[15:0];
+            seq_n[a[3:0]] = seq_n[a[3:0]] + 1;
           end
         end
-        "B": begin
+      end else if (tk[0] == "F") begin
+        if (tk.size() < 3 || !in_test) bad_line("malformed");
+        else if (tk[1] == "FCW") begin
+          if (tk.size() != 4 || !hexok(tk[2], 4) || !hexok(tk[3], 4)) bad_line("malformed");
+          else begin x_fcw = tk[2].atohex(); x_fcwm = tk[3].atohex(); have_fcw = 1; have_final = 1; end
+        end else if (tk[1] == "MEM") begin
+          if (tk.size() != 4 || !hexok(tk[2], 4) || !hexok(tk[3], 4)) bad_line("malformed");
+          else begin
+            a = tk[2].atohex();
+            if (a >= 32'h2000 || a[0] || n_xm >= 4096) bad_line("address outside the RAM or odd");
+            else begin x_maddr[n_xm] = a[15:0]; x_mval[n_xm] = tk[3].atohex(); n_xm++; have_final = 1; end
+          end
+        end else if (tk[1] == "IO") begin
+          if (tk.size() != 4 || !hexok(tk[2], 1) || !hexok(tk[3], 4)) bad_line("malformed");
+          else begin
+            a = tk[2].atohex();
+            if (a >= 12 || n_xio >= 16) bad_line("no such I/O register");
+            else begin x_io[n_xio] = a; x_iov[n_xio] = tk[3].atohex(); n_xio++; have_final = 1; end
+          end
+        end else if (tk[1] == "ICC") begin
+          if (tk.size() != 3 || !decok(tk[2])) bad_line("malformed");
+          else begin exp_icc = tk[2].atoi(); have_icc = 1; end
+        end else if (w1.len() >= 2 && w1[0] == "R" && decok(w1.substr(1, w1.len() - 1))) begin
+          a = w1.substr(1, w1.len() - 1).atoi();
+          if (a >= 16) bad_line("no such register");
+          else if (tk.size() == 3 && tk[2] == "----") x_regm[a] = 16'h0000;
+          else if (!hexok(tk[2], 4) || !(tk.size() == 3 || (tk.size() == 4 && hexok(tk[3], 4)))) bad_line("malformed");
+          else begin
+            x_reg[a]  = tk[2].atohex();
+            x_regm[a] = (tk.size() == 4) ? tk[3].atohex() : 16'hFFFF;
+            have_final = have_final || x_regm[a] != 16'h0000;
+          end
+        end else bad_line("unknown F field");
+      end else if (tk[0] == "B") begin
+        if (tk.size() != 8 || !in_test || !hexok(tk[1], 4) || !hexok(tk[2], 4)
+            || !(tk[3] == "R" || tk[3] == "W") || !(tk[4] == "B" || tk[4] == "W" || tk[4] == "-")
+            || !(tk[5] == "M" || tk[5] == "I") || !(tk[6] == "0" || tk[6] == "1" || tk[6] == "-")
+            || !(tk[7] == "-" || hexok(tk[7], 1)))
+          bad_line("malformed");
+        else begin
           if (n_xt < TMAX) begin
-            code = $sscanf(line, "B %h %h %s %s %s %s %s", a, v, s_rw, s_bw, s_io, s_seg, s_st);
-            xt_addr[n_xt] = a[15:0]; xt_data[n_xt] = v[15:0];
-            xt_f[n_xt][0] = (s_rw == "R") ? 1 : 0;
-            xt_f[n_xt][1] = (s_bw == "B") ? 1 : 0;
-            xt_f[n_xt][2] = (s_io == "I") ? 1 : 0;
-            xt_f[n_xt][3] = (s_seg == "-") ? -1 : (s_seg == "1") ? 1 : 0;
-            if (s_st == "-") xt_f[n_xt][4] = -1;
-            else begin code = $sscanf(s_st, "%h", v); xt_f[n_xt][4] = int'(v); end
+            xt_addr[n_xt] = tk[1].atohex(); xt_data[n_xt] = tk[2].atohex();
+            xt_f[n_xt][0] = (tk[3] == "R") ? 1 : 0;
+            xt_f[n_xt][1] = (tk[4] == "-") ? -1 : (tk[4] == "B") ? 1 : 0;
+            xt_f[n_xt][2] = (tk[5] == "I") ? 1 : 0;
+            xt_f[n_xt][3] = (tk[6] == "-") ? -1 : (tk[6] == "1") ? 1 : 0;
+            xt_f[n_xt][4] = (tk[7] == "-") ? -1 : tk[7].atohex();
           end
           n_xt++;
         end
-        "E": begin
-          if (line.substr(0, 2) == "END") code = $sscanf(line, "END %d", n_end);
-          else begin
-            run_test();
-            in_test = 0;
-          end
+      end else if (tk[0] == "E") begin
+        if (tk.size() != 1 || !in_test) bad_line("malformed");
+        else begin
+          run_test();
+          in_test = 0;
         end
-        default: begin $display("RESULT FAIL  tb_silicon  %s:%0d: bad record", vec, lineno + 1); $finish; end
-      endcase
+      end else if (tk[0] == "END") begin
+        if (tk.size() != 2 || !decok(tk[1]) || in_test) bad_line("malformed");
+        else n_end = tk[1].atoi();
+      end else bad_line("bad record");
     end
-    $fclose(fd);
-    if (n_end != n_test)
+    if (fd != 0) $fclose(fd);
+    if (vec_bad) ;
+    else if (n_end != n_test)
       $display("RESULT FAIL  tb_silicon  %s: END says %0d tests, %0d run", vec, n_end, n_test);
     else if (n_fail != 0)
-      $display("RESULT FAIL  tb_silicon  %s: %0d of %0d pass, %0d fail", vec, n_pass, n_test, n_fail);
+      $display("RESULT FAIL  tb_silicon  %s: %0d of %0d pass, %0d fail (%0d full, %0d trace-only)",
+               vec, n_pass, n_test, n_fail, n_full, n_trace);
     else
-      $display("RESULT PASS  tb_silicon  %s: %0d of %0d pass", vec, n_pass, n_test);
+      $display("RESULT PASS  tb_silicon  %s: %0d of %0d pass (%0d full, %0d trace-only)",
+               vec, n_pass, n_test, n_full, n_trace);
     $finish;
   end
 endmodule

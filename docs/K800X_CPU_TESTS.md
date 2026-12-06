@@ -118,13 +118,15 @@ capture rig: 8 KiB RAM on {SN0, AD11:0}, I/O ports 0x0100-0x010F as twelve
 word registers kept from test to test, 0xFFFF elsewhere, no waits. Each
 test loads the rig's bootstrap, its registers and memory and its code at
 0x0200, runs to the HALT fetch, and checks what the bootstrap's dump
-routine stored: R0-R15, the FCW, the observed memory and I/O registers.
-Where the rig recorded a bus trace (177 non-segmented tests, and the
-odd-port I/O tests in both modes) it also checks every /DS-completed
-cycle from the test's first word to the dump routine's IF1 (address,
-data, R/W, B/W, I/O, and SN0 and status where recorded) and the CLK rises
-in that window (`F ICC`). Traces from the first segmented rig build are
-not used: its B/W and clock counts are wrong.
+routine stored: R0-R15, the FCW, the observed memory and I/O registers,
+less any the capture lacks. Where the rig recorded a bus trace (177
+non-segmented tests, and the odd-port I/O tests in both modes) it also
+checks every /DS-completed cycle from the test's first word to the dump
+routine's IF1 (address, data, R/W, I/O, and SN0 and status where
+recorded; not B/W, which the trace does not record) and the CLK rises in
+that window (`F ICC`). 168 non-segmented tests have a trace but no final
+state: only the trace and `F ICC` are checked. Traces from the first
+segmented rig build are not used: their clock counts are wrong.
 
 One mask, a known difference: a DIV/DIVL quotient overflow (case 3)
 leaves destination and S uncompared. The chip gives 0001/FFFD with S set

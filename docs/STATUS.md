@@ -19,7 +19,7 @@
 | CPU vectors | `make test-cpu` | 3078 pass, 0 fail, 0 skip (Z8001 1298, Z8002 1758, Z8003 7, Z8004 15) |
 | CPU vectors, CLK rise and fall in one master clock | `make test-cpu-combined` | 3078 pass, 0 fail, 0 skip, at record pairs of 1, 2 and 1,2,1,3 master clocks |
 | CPU Z-Bus timing | `make test-cpu-timing` | PASS, 17 checks on Z8002, 18 on segmented Z8001 in segments 05 and 12 (I/O with /WAIT included, SN timing, the bus back from a grant: next T1 two clocks after /BUSACK rises) |
-| CPU against a physical Z8001 | `make test-cpu-silicon` | non-segmented 1202 of 1202, segmented 1072 of 1072 (final registers, flags, memory, I/O; bus order and instruction clocks on the 197 traced tests) |
+| CPU against a physical Z8001 | `make test-cpu-silicon` | non-segmented 1202 of 1202 (1034 with a final state, 168 trace only), segmented 1072 of 1072, all with a final state (registers, flags, memory, I/O; bus order and instruction clocks on the 197 traced tests; B/W not compared, the trace does not record it) |
 | CPU hand-written programs | `make test-cpu-programs` | non-segmented 14 of 14, segmented 33 of 33 (register overlaps with address or source registers: LDA, POP, POPL, PUSH, PUSHL, EX, LDL, LDM, LDI, CPI, CPSI, INI, OUTI) |
 | CPU read data late in T3 | `make test-cpu-late-read` | PASS, segmented Z8001; memory and I/O drive the word only between T3's rise and fall: fetches, operands, a byte, IN, a cross-segment CALL and RET with refresh on, MREQ with /MI High and Low (the other level at the T3 rise and fall; /MO checked on the rise ending T3), the VI acknowledge, a read with two waits; at 2, 3 and 2,3,4 master clocks per CLK half, only in the master clock before the fall at 3 and 3,4,5, one kind of read at a time, plus normal memory and turbo; fails on any CPU simulation check; both mixed clockings fail as they must |
 | CPU cycle counts | `make test-cpu-cycles` | PASS, Z8002 45 of 45, segmented Z8001 38 of 38 (SS and SL direct and indexed addresses, CALL, RET, long words) |
@@ -105,6 +105,12 @@ utilization in those files, boundary flops included.
 - Silicon vectors: 848 coverage captures not converted, their program
   words unconfirmed by an assembler listing (`silicon/dropped.txt`); they
   pass when included.
+- Silicon vectors to regenerate from the suite: the converter now leaves
+  uncompared any register, memory or I/O word the capture lacks, where it
+  used to expect 0000; whether a committed expectation came from that
+  default is unknown. Trace B/W and the odd-address memory word of
+  `sys_cpirb_match` and `seg_sys_cpirb_match` already read as the
+  converter now writes them.
 - DIV/DIVL case 3: the RTL's destination and S differ from the chip's
   (`sys_div_rr_r_large`, masked in the silicon vectors).
 - PUSHL with the pointer as the source pair's low word pushes the

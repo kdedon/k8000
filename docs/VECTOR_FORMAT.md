@@ -168,7 +168,9 @@ without the variant line or the `END` count.
 ## Silicon vectors (`K8000VEC 1 silicon`)
 
 Converted from captures (`tools/silicon_vectors.py`), not recorded from
-pins: final-state checks, and the bus trace where one was captured.
+pins: final-state checks where the final state was captured, and the bus
+trace where one was. A test with a trace but no final state checks only
+the trace and `F ICC`; a field the capture lacks gets no `F` record.
 
 ```
 K8000VEC 1 silicon
@@ -185,17 +187,20 @@ F R2 ----                     bits of the mask only; ---- not at all
 F FCW 4040 FFFF               final FCW, under its mask
 F MEM 0400 1234               final RAM word
 F IO 3 A1B2                   final I/O register
-B 0202 0107 W B I 0 2         a /DS-completed cycle: address, data, R/W,
+B 0202 0107 W - I 0 2         a /DS-completed cycle: address, data, R/W,
                               B/W, M or I, SN0 and status (hex), - when
-                              not captured
+                              not captured; B/W is always - (the trace
+                              does not record it)
 F ICC 31                      CLK rises from the test's first word to the
                               dump routine's IF1
 E                             run the test to the HALT fetch and check
-END 1197
+END 1202                      the number of tests in the file
 ```
 
 `z8001.vec` runs non-segmented (FCW 4000 at reset), `z8001-seg.vec`
-segmented; both on the Z8001 build. `programs/` holds hand-written
+segmented; both on the Z8001 build. The bench fails a malformed line, a
+variant other than Z8001, a base-image `M` after the first test, and a
+test that compares nothing. `programs/` holds hand-written
 programs in this schema, on the captures' base image; their final state
 is not captured: the address rule of docs/DECISIONS.md, or, where the
 manual forbids the form, the RTL's order recorded there.

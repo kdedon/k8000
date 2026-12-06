@@ -23,7 +23,8 @@ by hand against the CPU manual's instruction formats (HAND_CHECKED); the
 rest are listed as dropped.
 
 Masked: the DIV/DIVL case 3 destination and S, where the RTL differs from
-the chip, and any field the suite's mask file names.
+the chip, any field the suite's mask file names, and any field the capture
+lacks.  B/W is written as not recorded: the traces do not record it.
 """
 
 import csv
@@ -381,7 +382,7 @@ def div_dest(t):
         m = re.search(r'\brr(\d+)\b', dst)
         if m:
             return {'R%d' % int(m.group(1)), 'R%d' % (int(m.group(1)) + 1)}
-    return {'R%d' % i for i in range(16)}
+    raise SystemExit('%s: no DIV destination in its text' % t['name'])
 
 
 def masks(t, g, named):
@@ -417,20 +418,26 @@ def hint(t):
 def trace_records(tr):
     out = []
     for e in tr['trace']:
-        out.append('B %04X %04X %s %s %s %s %s' % (
-            e['addr'], e['data'], e['rw'], e['bw'], e['io'],
+        out.append('B %04X %04X %s - %s %s %s' % (
+            e['addr'], e['data'], e['rw'], e['io'],
             '%d' % e['seg'] if 'seg' in e else '-', '%X' % e['st'] if 'st' in e else '-'))
     out.append('F ICC %d' % tr['instr_cycle_count'])
     return out
 
 
-def test_records(t, g, tr, lay, named):
+def test_records(t, g, tr, lay, named, stats):
+    """The test's records; stats counts full, trace-only and uncompared
+    tests, uncaptured fields and odd memory addresses."""
     rec = ['test %s' % t['name'], '# hint: %s' % hint(t)]
     mem = {0x0002: t['fcw'], 0x0030: t['fcw']}
     for r, v in ik(t['regs']).items():
         mem[0x0010 + 2 * r] = v & 0xFFFF
-    for a, v in ik(t['memory']).items():
-        mem[a] = v & 0xFFFF
+    for a, v in sorted(ik(t['memory']).items()):
+        if a & 1:
+            # the rig's word store ignores A0; the chip's result confirms it
+            print('%s: memory at odd address %04X stored at %04X' % (t['name'], a, a & ~1))
+            stats['odd'] += 1
+        mem[a & ~1] = v & 0xFFFF
     for i, w in enumerate(list(t['code']) + lay['jp']):
         mem[CODE_BASE + 2 * i] = w & 0xFFFF
     for a in sorted(mem):
@@ -444,31 +451,103 @@ def test_records(t, g, tr, lay, named):
             raise SystemExit('%s: more than 4 scripted reads' % t['name'])
         rec += ['Q %X %04X' % (r, v & 0xFFFF) for v in vs]
     if g is not None:
+        absent = []
         mk = masks(t, g, named)
-        regs = ik(g['regs'])
+        regs = ik(g.get('regs', {}))
         for i in range(16):
             m = mk.get('R%d' % i, 0xFFFF)
-            v = (regs.get(i) or 0) & 0xFFFF
+            v = regs.get(i)
+            if v is None:
+                absent.append('R%d' % i)
+                m = 0
+            else:
+                v &= 0xFFFF
             rec.append('F R%d %s' % (i, '----' if m == 0 else '%04X' % v if m == 0xFFFF else '%04X %04X' % (v & m, m)))
         fm = 0xFFFF
         for f, b in FLAG_BITS.items():
             if mk.get('flag_' + f, 1) == 0:
                 fm &= ~(1 << b)
-        rec.append('F FCW %04X %04X' % (g['fcw'] & fm, fm))
+        if g.get('fcw') is None:
+            absent.append('FCW')
+        else:
+            rec.append('F FCW %04X %04X' % (g['fcw'] & fm, fm))
         gm = ik(g.get('memory', {}))
         for a in sorted(set(gm) | set(ik(t['expected_memory'])) | set(t['observe_memory'])):
             if a >= 0x2000:
                 raise SystemExit('%s: read-back of %04X is outside the rig RAM' % (t['name'], a))
-            if mk.get('mem_0x%04X' % a, 1) != 0:
-                rec.append('F MEM %04X %04X' % (a, (gm.get(a) or 0) & 0xFFFF))
+            if a & 1:
+                raise SystemExit('%s: read-back at odd address %04X' % (t['name'], a))
+            if gm.get(a) is None:
+                absent.append('MEM %04X' % a)
+            elif mk.get('mem_0x%04X' % a, 1) != 0:
+                rec.append('F MEM %04X %04X' % (a, gm[a] & 0xFFFF))
         gi = ik(g.get('io', {}))
         for r in sorted(set(gi) | set(ik(t['expected_io'])) | set(t['observe_io'])):
-            if mk.get('io_0x%02X' % r, 1) != 0:
-                rec.append('F IO %X %04X' % (r, (gi.get(r) or 0) & 0xFFFF))
+            if gi.get(r) is None:
+                absent.append('IO %X' % r)
+            elif mk.get('io_0x%02X' % r, 1) != 0:
+                rec.append('F IO %X %04X' % (r, gi[r] & 0xFFFF))
+        if absent:
+            print('%s: not captured, masked: %s' % (t['name'], ' '.join(absent)))
+            stats['absent'] += len(absent)
+        if any(r.startswith('F ') and not r.endswith(' ----') for r in rec):
+            stats['full'] += 1
+        elif tr is not None:
+            stats['trace'] += 1
+        else:
+            stats['none'] += 1
+    elif tr is not None:
+        stats['trace'] += 1
     if tr is not None:
         rec += trace_records(tr)
     rec.append('E')
     return rec
+
+
+def index(root, d, by_orig):
+    """test name -> capture file in d; a name captured twice is an error."""
+    out = {}
+    for path in sorted(glob.glob(os.path.join(root, d, '*.json'))):
+        name = json.load(open(path))['test']
+        name = by_orig.get(name, name)
+        if name in out:
+            raise SystemExit('%s: two captures of %s' % (d, name))
+        out[name] = path
+    return out
+
+
+def emit(f, lines, gen_words, set_name):
+    text = '\n'.join(lines) + '\n'
+    if any(re.search(re.escape(w), text, re.I) for w in gen_words):
+        raise SystemExit('%s: a generator\'s test prefix reached the vectors' % set_name)
+    f.write(text)
+
+
+def write_set(out, head, names, defs, lay, golden, traces, named, stats, corpus, hand, dropped,
+              gen_words, set_name):
+    """Stream one set's records to out; stats['n'] counts its tests."""
+    emit(out, head, gen_words, set_name)
+    n = 0
+    for name in names:
+        t = defs.get(name)
+        if t is None or t['target'] not in lay['targets']:
+            raise SystemExit('%s: capture %s has no test definition' % (set_name, name))
+        if 'opcode_coverage' in t['tags'] and name in HAND_CHECKED:
+            if tuple(t['code']) != HAND_CHECKED[name]:
+                raise SystemExit('%s: program differs from its hand check' % name)
+            hand.append((set_name, name, ' '.join('%04X' % w for w in t['code'])))
+        elif 'opcode_coverage' in t['tags']:
+            ws = corpus.get(norm_asm(t['instruction']))
+            if not t['code'] or ws is None or tuple(t['code']) not in ws:
+                dropped.append((set_name, name, t['instruction'],
+                                'not listed' if ws is None else 'listing differs'))
+                continue
+        g = json.load(open(golden[name])) if name in golden else None
+        tr = json.load(open(traces[name])) if name in traces else None
+        emit(out, test_records(t, g, tr, lay, named, stats), gen_words, set_name)
+        n += 1
+    emit(out, ['END %d' % n], gen_words, set_name)
+    stats['n'] = n
 
 
 def words(path):
@@ -498,45 +577,37 @@ def main(argv):
     os.makedirs(outdir, exist_ok=True)
     dropped, hand = [], []
     for set_name, lay in SETS.items():
-        golden = {}
-        for path in sorted(glob.glob(os.path.join(root, lay['golden'], '*.json'))):
-            g = json.load(open(path))
-            golden[by_orig.get(g['test'], g['test'])] = g
+        golden = index(root, lay['golden'], by_orig)
         traces = {}
         for d in lay['traces']:
-            for path in sorted(glob.glob(os.path.join(root, d, '*.json'))):
-                tr = json.load(open(path))
-                traces[by_orig.get(tr['test'], tr['test'])] = tr
+            for name, path in index(root, d, by_orig).items():
+                if name in traces:
+                    raise SystemExit('%s: two traces of %s' % (set_name, name))
+                traces[name] = path
         names = sorted(set(golden) | set(traces))
         boot = words(os.path.join(root, lay['boot']))
         base = [0x0000, lay['fcw0'], 0x0000, 0x0040, 0, 0, 0, 0] + boot[8:]
-        lines = ['K8000VEC 1 silicon', 'variant Z8001',
-                 'dump %04X %04X' % (lay['regs'], lay['fcw'])]
-        lines += ['M %04X %04X' % (2 * i, w) for i, w in enumerate(base) if w]
+        head = ['K8000VEC 1 silicon', 'variant Z8001',
+                'dump %04X %04X' % (lay['regs'], lay['fcw'])]
+        head += ['M %04X %04X' % (2 * i, w) for i, w in enumerate(base) if w]
+        stats = {'full': 0, 'trace': 0, 'none': 0, 'absent': 0, 'odd': 0}
         n = 0
-        for name in names:
-            t = defs.get(name)
-            if t is None or t['target'] not in lay['targets']:
-                raise SystemExit('%s: capture %s has no test definition' % (set_name, name))
-            if 'opcode_coverage' in t['tags'] and name in HAND_CHECKED:
-                if tuple(t['code']) != HAND_CHECKED[name]:
-                    raise SystemExit('%s: program differs from its hand check' % name)
-                hand.append((set_name, name, ' '.join('%04X' % w for w in t['code'])))
-            elif 'opcode_coverage' in t['tags']:
-                ws = corpus.get(norm_asm(t['instruction']))
-                if not t['code'] or ws is None or tuple(t['code']) not in ws:
-                    dropped.append((set_name, name, t['instruction'],
-                                    'not listed' if ws is None else 'listing differs'))
-                    continue
-            lines += test_records(t, golden.get(name), traces.get(name), lay, named)
-            n += 1
-        lines.append('END %d' % n)
-        text = '\n'.join(lines) + '\n'
-        if any(re.search(re.escape(w), text, re.I) for w in gen_words):
-            raise SystemExit('%s: a generator\'s test prefix reached the vectors' % set_name)
-        with open(os.path.join(outdir, set_name + '.vec'), 'w') as f:
-            f.write(text)
-        print('%s: %d tests (%d captures, %d traces)' % (set_name, n, len(golden), len(traces)))
+        path = os.path.join(outdir, set_name + '.vec')
+        out = open(path + '.tmp', 'w')
+        try:
+            write_set(out, head, names, defs, lay, golden, traces, named, stats, corpus, hand, dropped,
+                      gen_words, set_name)
+        except BaseException:
+            out.close()
+            os.remove(path + '.tmp')
+            raise
+        out.close()
+        os.replace(path + '.tmp', path)
+        n = stats['n']
+        print('%s: %d tests: %d full, %d trace-only, %d with nothing compared (%d captures, %d traces); '
+              '%d fields not captured, masked; %d odd addresses' % (
+                  set_name, n, stats['full'], stats['trace'], stats['none'], len(golden), len(traces),
+                  stats['absent'], stats['odd']))
     with open(os.path.join(outdir, 'dropped.txt'), 'w') as f:
         f.write('# Coverage tests converted on a hand check of their words against the CPU manual.\n')
         for s, name, asm in hand:
