@@ -19,8 +19,8 @@ make test-mmu          # replay every vector, ladder summary (shortest failing f
 make mmu ONLY=TestBasicTranslation [VCD=1] [CONTEXT=20]   # one vector, divergence table
 make ladder-mmu        # every vector shortest-first with PASS/FAIL/SKIP
 make test-mmu-timing   # datasheet strobe bench (22 checks; docs/TIMING_TESTS.md)
-make test-mmu-dmasync  # DMASYNC pulses then a CPU cycle; DMA cycles (215 checks)
-make test-cpu-mmu-clk  # CPU and MMU on one CLK net, PA valid at the CPU's next CLK rise
+make test-mmu-dmasync  # DMASYNC pulses then a CPU cycle; Fig 14 DMA cycles (749 checks)
+make test-cpu-mmu-clk  # CPU and MMU on one CLK net, PA valid at the CPU's next CLK rise; bus grants with DMASYNC = /BUSACK
 ```
 
 The top-level `lint`, `build` and `test` include these.
@@ -101,10 +101,16 @@ vector, except the control named, fails on the RTL before its change.
   TestMMU_FATL_SystemDataWriteWarning, TestMMU_SWW_RecordsOnlySWW,
   TestMMU_FATL_StackWarningAfterFATL, TestMMU_FATL_SystemDataWarningAfterFATL;
   TestMMU_FATL_NormalWarningAfterFATL is a control.
+* DMA cycles, rewritten in the Fig 14 shape: TestDMASYNCTranslation,
+  TestDMASYNCViolationSuppressOnly, TestDMAInhibitInDMA,
+  TestDMASYNC_BackToBackDMACycle, TestDMASYNC_HighHandsBusBack,
+  TestDMASYNC_PassThroughWhenNotTranslating,
+  TestDMASYNC_SuppressEndsAtDSRise, TestDMASYNC_URSandMSTGating; all
+  eight fail on the RTL before the redesign.
 
 ## What is covered
 
-All 56 tests record (79 files). Three use `P ACK` (TestStackSegmentBounds,
+All 67 tests record (90 files). Three use `P ACK` (TestStackSegmentBounds,
 TestTrapAcknowledge, TestMSTISNFrozenAtViolation); TestSegTrapAcknowledgeID
 and TestSegTrapAcknowledge_ShortCycle run a real acknowledge cycle.
 
@@ -113,7 +119,7 @@ The datasheet-cited tests cover the read side of the command protocol
 0x11/0x13/0x14/0x15/0x16, unlisted-opcode writes as no-ops, /CS released
 before /DS on a write, commands with MSEN = 0, MSEN = 1/TRNS = 0
 pass-through after a /CS-Low reset, URS gating, PA float at the /DS rise,
-DMASYNC with URS/MST+NMS gating, TRNS pass-through and hand-back, the
+DMA cycles with URS/MST+NMS gating, TRNS pass-through and hand-back, the
 segment-trap acknowledge when the trap is not ours (drives 0) and when
 MSEN = 0 (drives nothing), and SEGT_n == !trap pending through assert,
 a second violation, the acknowledge, a FATL-setting violation and reset.
@@ -128,7 +134,7 @@ a second violation, the acknowledge, a FATL-setting violation and reset.
 | 3 | violation checks, trap pending and /SEGT, /SUP held to the /DS rise, VTR/VSN (7-bit)/VOFF/BCSR capture, REF/CHG update, PA still driven on a violation; while a trap is pending only the first-word fetch goes unchecked | TestOutOfBounds, TestCPUInhibit, TestExecOnly.000, TestSROProtection.*, TestMMU_DIRWBoundsCheck.002/.003, TestSUPnHeldUntilDSRises, TestChangedFlag, TestTrapPendingWordFetchStillChecked, TestStackSegmentBounds, TestTrapAcknowledge |
 | 4 | write warnings (PWW without suppress), FATL/SWW rules (only from an instruction after the first flag's, Fawcett p.171), capture once plus overflow, ISN freeze on any trap (p.564, Fawcett p.173) | TestWriteWarning, TestWriteWarningNoSuppress, TestViolationCapturedOnce, TestMMU_SWW_StackPushDuringTrap, TestMMU_FATL_* (the access setting FATL or SWW still traps), TestMMU_PWW_*, TestMSTISNFrozenAtViolation |
 | 5 | suppress until the next ST = 1101; segment-trap acknowledge: decided at the /AS rise of ST = 0100, /SEGT released at the third CLK rise from it (row 1), AD line 8+ID driven 1/0 while /DS is Low, float at the /DS rise | TestG79_1_SuppressUntilInstructionEnd, TestSegTrapAcknowledgeID, TestSegTrapAcknowledge_ShortCycle, TestSegTrapAcknowledge_NotOurs.000, TestSEGTInvariant_TrapPendingMirror |
-| 6 | DMASYNC: two or more Low samples, then High at a CLK rise; suppress only (held to the /DS rise), PA driven, URS/MST gating, TRNS pass-through; hand-back at the /DS rise or the second DMASYNC-High sample, releasing /SUP there or, with /DS Low, at the /DS rise; a DMASYNC-Low sample frees the /AS latch for the next cycle | TestDMASYNCTranslation, TestDMASYNCViolationSuppressOnly, TestDMAInhibitInDMA, TestDMASYNC_*, tb_mmu_dmasync |
+| 6 | DMASYNC classes the /AS cycle: High after two or more Low samples is DMA (DMA Inhibit for CPU Inhibit, suppress for that cycle only, no /SEGT, no capture, REF/CHG), High after High the CPU, Low not translated; URS/MST gating, TRNS pass-through | TestDMASYNCTranslation, TestDMASYNCViolationSuppressOnly, TestDMAInhibitInDMA, TestDMASYNC_*, tb_mmu_dmasync |
 | 7 | command engine: /CS and ST = 0011 at the /AS rise, command code from AD15:8, executed at the first /DS-Low sample (write byte from AD15:8; read byte driven while /DS is Low, float at the /DS rise); SAR/DSC; the 22 commands (0x0D = Limit + increment, 0x0E = Attribute + increment); 0x11 releases /SEGT and /SUP; 0x15/0x16 set all 64 inhibit bits | TestMMU_AttrWrite_PreservesAllBits.*, TestMMU_SARWrite_ResetsDSC_BaseField, TestMMU_LimitWrite_IncSAR, TestMMU_AttrWrite_IncSAR, TestMMU_DescriptorWrite_Cmd0F_Block, TestCmd_ReadControlRegisters, TestCmd_ReadDescriptorFields, TestCmd_ReadStatusRegisters, TestCmd_ResetSWWandFATL, TestCmd_SetAllInhibitFlags, TestCmd_WriteWithCSReleasedBeforeDS, TestCmd_AccessWithMSENClear |
 
 Rung 7's write-only vectors are judged on final state alone; read-side
@@ -155,7 +161,7 @@ silent; the reading taken is stated.
 | 11 | which edge samples what, and where PA is driven | p.571 "The rising edge of AS indicates that AD0-AD15, ST0-ST3, R/W and N/S are valid"; AC p.573 #13/#14 offset to the /AS rise; #34/#35 /CS to the /AS rise; #21 status before the /AS rise; #18/#19 SN to the T1/T2 CLK rises; #20/#22 DMASYNC to CLK; #28 PA driven from the /AS fall, valid per #25/#29; #30/#32 /SEGT, /SUP from the /AS rise; #6/#8 data from the /DS fall, #9/#27/#33 releases at the /DS rise; #36 /AS rises >= 10 ns before the T2 rise, #15 /AS falls after the T1 rise | SPEC | /AS and /DS edges on the master clock; offset, ST, R/W, N/S, /CS in a latch open while /AS is Low; SN from the last CLK rise; PA driven from the /AS fall, following the open latch, decided again at the /AS rise and held; /SEGT and /SUP from the /AS rise; command data and identifier from the /DS fall; /SEGT release per row 1 |
 | 12 | /DS rise and the next /AS fall in one sample | AC #16 TdDS(AS) min 30 ns | SPEC | the /DS-rise clear does not erase the new /AS-fall latch. Visible in TestSegTrapAcknowledgeID |
 | 13 | DMASYNC during CPU cycles | p.571 "It must always be High during CPU cycles"; p.566 DMA needs >= 2 Low clocks | SPEC | no vector drives DMASYNC Low outside a DMA cycle |
-| 14 | DMASYNC protocol | p.566: >= 2 clocks Low, then High before a CLK rise -> translate; "During CPU cycles, DMASYNC should always be High"; p.566 "After two clock cycles of DMASYNC High, the MMU assumes that the CPU has control of the bus"; p.564 TRNS names no DMA exemption; p.572 draws DMASYNC High for one CLK rise | SPEC + INFERRED | DMA follows TRNS (clear: {SN, offset} unchecked); the cycle ends at its /DS rise or at the second DMASYNC-High sample (the address sample is the first), which releases /SUP (at the /DS rise if /DS is Low); A23:8 stay driven to the /DS rise. INFERRED: a DMASYNC-Low sample with /AS High stops the cycle holding off the /AS latch (A23:8 and /SUP still to the /DS rise). Not built: p.566 "A Low DMASYNC inhibits the MMU from using an indeterminate segment number" (`sn_clk` loads at every CLK rise). TestDMASYNC_*, tb_mmu_dmasync. OPEN: DMASYNC High at more than one rise inside a DMA cycle (outside p.572; /SUP ends with the cycle); a DMA master driving /AS (p.572) floats A23:8 at its /AS fall |
+| 14 | DMASYNC protocol and DMA cycles | p.566: "At the start of a DMA cycle, DMASYNC must go Low for at least two clock cycles", "A Low DMASYNC inhibits the MMU from using an indeterminate segment number", then High "before a rising edge of Clock"; "After two clock cycles of DMASYNC High, the MMU assumes that the CPU has control of the bus"; p.571: "It must always be High during CPU cycles. If a DMA device does not use the MMU for address translation, the BUSACK signal from the CPU may be used"; p.572 and Z8016 Fig 14 (1988 Data Book p.201): DMASYNC High at the T1 rise only, offset, status and /AS after it; p.571: "The rising edge of AS indicates that AD0-AD15, ST0-ST3, R/W and N/S are valid"; p.565 and Fawcett pp.172-173: DMA violations suppress that cycle only, no trap, status registers unaltered; p.564 TRNS names no DMA exemption | SPEC + INFERRED | A /AS cycle whose last CLK rise (or the one before its /AS fall) saw DMASYNC High after two or more Low is DMA: offset and status from the /AS latch, decided at the /AS rise with DMAI for CPUI, /SUP to its /DS rise on a violation, no /SEGT, no warning, no capture, REF/CHG on a clean access, TRNS clear: {SN, offset} unchecked. High after High: the CPU. SN loads only at rises with DMASYNC High. INFERRED: a /AS cycle after a Low sample is not translated (p.571, p.566), and a DMASYNC rise with no /AS (DMASYNC = /BUSACK, CPU Fig 15) writes nothing. TestDMASYNCTranslation, TestDMASYNCViolationSuppressOnly (DMASYNC High again at T2 with /DS Low: /SUP to the /DS rise), TestDMAInhibitInDMA, TestDMASYNC_SuppressEndsAtDSRise, TestDMASYNC_HighHandsBusBack, TestDMASYNC_BackToBackDMACycle, TestDMASYNC_PassThroughWhenNotTranslating, TestDMASYNC_URSandMSTGating, tb_mmu_dmasync. OPEN: a /AS cycle after one High sample following fewer than two Low (treated as the CPU's) |
 | 15 | reset state | p.570: reset clears Mode, VTR and DSC; MSEN = 1 if /CS Low; "All other registers are undefined"; AD/PA 3-stated; /SUP, /SEGT not driven; MSEN = 0 -> no response to addresses, commands still work | SPEC + OPEN | the F records of TestReset, TestPassThroughMSENonlyAfterCSLowReset and TestCmd_AccessWithMSENClear hold zeros for the undefined SAR and status registers and the pre-reset contents for descriptors: this implementation's choice, not a silicon claim. Reset also clears the DMA, command and acknowledge latches |
 | 16 | MSEN = 0 / TRNS = 0 | p.564: MSEN clear -> address lines 3-stated; TRNS clear -> {0, SN[6:0], offset} without checks; URS/MST gating still applies | SPEC | TestPassThroughMSENonlyAfterCSLowReset, TestCmd_AccessWithMSENClear |
 | 17 | /SUP on violations | p.571 "asserted during the current bus cycle when any access violation except write warning occurs"; p.564 write warning "no Suppress signal"; FATL: "Suppress signals are generated on this and subsequent CPU violations" | SPEC | TestWriteWarningNoSuppress, TestMMU_FATL_* |

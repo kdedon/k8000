@@ -20,6 +20,10 @@
 // logical address. Plus: the first IF1 is at 00:0038, the translated read
 // and write hit 12:1234 / 12:1236, and the word written is C0EF (EF from
 // 12:1234, C0 read back from the MMU over AD15-AD8).
+// DMASYNC is /BUSACK. Once the program loops the bench requests the bus
+// twice, for one and then four CLK rises after /BUSACK falls; while
+// granted the MMU sees its strobes High and SN at 55. The MMU must class
+// the first cycle after each grant a CPU cycle.
 // Runs master:CLK 2:1, 3:1, 4:1, 5:1, 7:1, an uneven 2,3,2,4 pattern, and 1:1
 // with the rise and fall pulses in every master clock. Not a mix of 1 and
 // more: SN, driven in a T1-opening master clock, misses the MMU's sample at
@@ -58,6 +62,7 @@ module tb_cpu_mmu_clk;
   end
 
   logic reset_n = 1'b0;
+  logic busreq_n = 1'b1;
 
   // ---- CPU ----------------------------------------------------------------------
   logic [15:0] ad_in;
@@ -71,7 +76,7 @@ module tb_cpu_mmu_clk;
 
   z8000_cpu #(.SEGMENTED(1'b1), .VMPU(1'b0)) cpu (
     .clk(mclk), .clk_rise(clk_rise), .clk_fall(clk_fall), .reset_n(reset_n),
-    .ad_in(ad_in), .stop_n(1'b1), .wait_n(1'b1), .busreq_n(1'b1),
+    .ad_in(ad_in), .stop_n(1'b1), .wait_n(1'b1), .busreq_n(busreq_n),
     .nmi_n(1'b1), .nvi_n(1'b1), .vi_n(1'b1), .segt_n(segt_n),
     .abort_n(1'b1), .mi_n(1'b1),
     .ad_out(ad_out), .ad_drive(ad_drive), .bus_drive(bus_drive), .sn(sn),
@@ -90,10 +95,16 @@ module tb_cpu_mmu_clk;
   // so the MMU comes up with MSEN set.
   wire cs_n = reset_n ? !(st == ST_SIO && ad_drive && ad_out[7:0] == 8'hF0) : 1'b0;
 
+  // While granted the CPU floats its outputs: strobes pulled High, SN junk.
+  wire       m_as_n = bus_drive ? as_n : 1'b1;
+  wire       m_ds_n = bus_drive ? ds_n : 1'b1;
+  wire [6:0] m_sn   = bus_drive ? sn   : 7'h55;
+  wire [3:0] m_st   = bus_drive ? st   : 4'h0;
+
   z8010_mmu mmu (
     .clk(mclk), .clk_in(clk_rise), .reset_n(reset_n),
-    .ad(bus[15:8]), .sn(sn), .st(st), .as_n(as_n), .ds_n(ds_n),
-    .r_w(r_w), .n_s(n_s), .cs_n(cs_n), .dmasync(1'b1),
+    .ad(bus[15:8]), .sn(m_sn), .st(m_st), .as_n(m_as_n), .ds_n(m_ds_n),
+    .r_w(r_w), .n_s(n_s), .cs_n(cs_n), .dmasync(busack_n),
     .pa(pa), .pa_drive(pa_drive), .segt_n(segt_n), .sup_n(sup_n),
     .data(mmu_data), .data_drive(mmu_data_drive)
   );
@@ -138,6 +149,8 @@ module tb_cpu_mmu_clk;
   endfunction
 
   int checks, low_checks, fails, if1_seen, rd_hit, wr_hit, loops;
+  int grants, held, post_cpu, post_bad, segts;
+  logic post;            // a grant has ended, its first cycle not yet seen
   logic [23:0] first_if1;
   logic clr = 1'b0;      // the run task clears the counters through this
   always @(posedge mclk) if (clr) begin
@@ -167,6 +180,31 @@ module tb_cpu_mmu_clk;
     if (lat_st == 4'hD && phys == 24'h00008A) loops++;
     if (r_w  && phys == 24'h121234) rd_hit++;
     if (!r_w && phys == 24'h121236) wr_hit++;
+  end
+
+  // ---- bus grants: /BUSREQ Low from a CLK rise once the program loops, High
+  // one, then four, rises after /BUSACK falls; then the MMU's next /AS rise must
+  // decide a CPU cycle.
+  always @(posedge mclk) if (clr) begin
+    grants = 0; held = 0; post_cpu = 0; post_bad = 0; segts = 0; post = 1'b0; busreq_n <= 1'b1;
+  end else if (reset_n) begin
+    if (!segt_n) segts++;
+    if (clk_rise) begin
+      if (busreq_n && !post && busack_n && grants < 2 && loops >= 1 + grants) busreq_n <= 1'b0;
+      else if (!busack_n && !busreq_n) begin
+        held++;
+        if (held >= ((grants == 0) ? 1 : 4)) begin busreq_n <= 1'b1; held = 0; grants++; post = 1'b1; end
+      end
+    end
+    if (post && busack_n && mmu.as_cyc) begin
+      post = 1'b0;
+      if (mmu.is_cpu) post_cpu++;
+      else begin
+        post_bad++;
+        $display("    FAIL t=%0t first cycle after grant %0d classed %s", $time, grants,
+                 mmu.is_dma ? "DMA" : "off");
+      end
+    end
   end
 
   // ---- program ------------------------------------------------------------------
@@ -218,15 +256,16 @@ module tb_cpu_mmu_clk;
     repeat (20 * 8) @(posedge mclk);
     clr = 1'b0;
     reset_n = 1'b1;
-    for (int k = 0; k < 400000 && loops < 3; k++) @(posedge mclk);
+    for (int k = 0; k < 400000 && (loops < 3 || post_cpu + post_bad < 2); k++) @(posedge mclk);
     if (fails == 0 && low_checks > 0 && if1_seen && first_if1 == 24'h000038 && rd_hit > 0 && wr_hit > 0 && loops >= 3
+        && grants == 2 && post_cpu == 2 && segts == 0
         && mem.exists(32'h121236 >> 1) && mem[32'h121236 >> 1] == 16'hC0EF)
-      $display("  PASS  %-10s %0d PA checks (%0d with /AS Low), first IF1 %h, read 12:1234, read Mode C0, wrote 12:1236 = C0EF",
+      $display("  PASS  %-10s %0d PA checks (%0d with /AS Low), first IF1 %h, read 12:1234, read Mode C0, wrote 12:1236 = C0EF, 2 grants then CPU cycles",
                name, checks, low_checks, first_if1);
     else begin
       total_fail++;
-      $display("  FAIL  %-10s checks=%0d fails=%0d first IF1 %h (seen %0d) rd=%0d wr=%0d loops=%0d word=%04h",
-               name, checks, fails, first_if1, if1_seen, rd_hit, wr_hit, loops,
+      $display("  FAIL  %-10s checks=%0d fails=%0d first IF1 %h (seen %0d) rd=%0d wr=%0d loops=%0d grants=%0d post_cpu=%0d segt=%0d word=%04h",
+               name, checks, fails, first_if1, if1_seen, rd_hit, wr_hit, loops, grants, post_cpu, segts,
                mem.exists(32'h121236 >> 1) ? mem[32'h121236 >> 1] : 16'hXXXX);
     end
   endtask

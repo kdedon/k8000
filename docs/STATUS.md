@@ -25,8 +25,8 @@
 | CPU cycle counts | `make test-cpu-cycles` | PASS, Z8002 45 of 45, segmented Z8001 38 of 38 (SS and SL direct and indexed addresses, CALL, RET, long words) |
 | MMU vectors | `make test-mmu` | 90 of 90, every record exact |
 | MMU timing | `make test-mmu-timing` | 22 of 22 |
-| MMU DMASYNC hand-back | `make test-mmu-dmasync` | 215 of 215 at master:CLK 1, 2, 3, 5, 8 |
-| CPU and MMU on one CLK | `make test-cpu-mmu-clk` | PASS at master:CLK 2:1, 3:1, 4:1, 5:1, 7:1 and 2,3,2,4 (49 PA checks each, plus PA checks in every /AS-Low master clock), and 1:1 with both CLK pulses every master clock (94) |
+| MMU DMA cycles and DMASYNC hand-back | `make test-mmu-dmasync` | 749 of 749 at master:CLK 1, 2, 3, 5, 8 |
+| CPU and MMU on one CLK | `make test-cpu-mmu-clk` | PASS at master:CLK 2:1, 3:1, 4:1, 5:1, 7:1 and 2,3,2,4 (50 PA checks each, plus PA checks in every /AS-Low master clock), and 1:1 with both CLK pulses every master clock (100); DMASYNC = /BUSACK with two bus grants, /BUSREQ held one and then four CLK rises after /BUSACK falls, the first cycle after each classed CPU |
 | CIO vectors | `make test-cio` | 138 of 138 (53 partial) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |
 | CIO daisy-chain acknowledge | `make test-cio-iack` | 10 of 10 |
@@ -75,7 +75,8 @@ utilization in those files, boundary flops included.
   shifts as microroutines on the program's clocks. A read's word is taken
   as CLK falls in T3 (#12). Closes 48 MHz with its ROMs in logic.
 - MMU: translation, all 22 commands, violations and the segment trap
-  acknowledge (one AD line per MMU, for several MMUs on one bus), DMASYNC.
+  acknowledge (one AD line per MMU, for several MMUs on one bus), DMA
+  cycles as the Z8016 runs them (/AS cycles classed by DMASYNC).
   The access that sets FATL or SWW asserts /SEGT.
   A23:8 drive from the /AS fall (AC #28). A system top resolves several MMUs
   per AD bit with `data_drive[n]`.

@@ -152,7 +152,10 @@ the same back-to-back rule as the CIO.
 `tb_cpu_mmu_clk.sv`: a Z8001 and a Z8010 on one CLK net, the board address
 latch and memory on {A23:A8, A7:A0}; at every CLK rise while /DS is Low in a
 memory cycle the physical address must be driven and equal the bench's own
-translation. Runs master:CLK 2:1, 3:1, 4:1, 5:1, 7:1, 2,3,2,4 and 1:1.
+translation. DMASYNC is wired to /BUSACK; two bus grants, /BUSREQ held for
+one and then four CLK rises after /BUSACK falls (so the MMU sees at least
+two Low samples), must each be followed by a cycle the MMU classes CPU. Runs
+master:CLK 2:1, 3:1, 4:1, 5:1, 7:1, 2,3,2,4 and 1:1.
 
 `tb_mmu_dmasync.sv` (Z8010, p.565-566, p.571-573): DMASYNC High for one, two
 or five CLK rises, then a CPU cycle that must be latched and translated on
