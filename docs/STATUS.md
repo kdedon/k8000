@@ -25,7 +25,7 @@
 | CPU cycle counts | `make test-cpu-cycles` | PASS, Z8002 45 of 45, segmented Z8001 38 of 38 (SS and SL direct and indexed addresses, CALL, RET, long words) |
 | MMU vectors | `make test-mmu` | 85 of 85, every record exact |
 | MMU timing | `make test-mmu-timing` | 22 of 22 |
-| MMU DMASYNC hand-back | `make test-mmu-dmasync` | 210 of 210 at master:CLK 1, 2, 3, 5, 8 |
+| MMU DMASYNC hand-back | `make test-mmu-dmasync` | 215 of 215 at master:CLK 1, 2, 3, 5, 8 |
 | CPU and MMU on one CLK | `make test-cpu-mmu-clk` | PASS at master:CLK 2:1, 3:1, 4:1, 5:1, 7:1 and 2,3,2,4 (49 PA checks each, plus PA checks in every /AS-Low master clock), and 1:1 with both CLK pulses every master clock (94) |
 | CIO vectors | `make test-cio` | 138 of 138 (53 partial) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |

@@ -459,11 +459,13 @@ module z8010_mmu (
 
       if (clk_in) begin
         dma_low  <= dmasync ? 2'd0 : (dma_low[1] ? 2'd2 : dma_low + 2'd1);
-        // A second DMASYNC-High sample hands the bus back to the CPU; its
-        // suppress ends with it (p.565: "asserted during that cycle only").
+        // A second DMASYNC-High sample hands the bus back to the CPU. Its
+        // suppress ends with the cycle (p.565: "asserted during that cycle
+        // only"): here if /DS is already High, else at the /DS rise.
         if (dmasync && dma_active) begin
           dma_active <= 1'b0;
-          sup_held   <= 1'b0;
+          if (ds_n)
+            sup_held <= 1'b0;
         end
         // DMASYNC Low with /AS High: the next /AS is a new cycle. PA and
         // /SUP hold to /DS.

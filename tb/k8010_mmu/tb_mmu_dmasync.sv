@@ -142,6 +142,24 @@ module tb_mmu_dmasync;
     rise(); rise(); rise();
   endtask
 
+  // A violating DMA cycle with DMASYNC held High, so the next rise (with /DS
+  // Low) hands the bus back: /SUP holds to the /DS rise (p.565 "that cycle",
+  // AC #33).
+  task automatic dma_handback_ds(input string what);
+    logic s1, s2;
+    dmasync = 1'b0;
+    rise(); rise(); rise();
+    dmasync = 1'b1; sn = 7'h01; ad = 8'h22; st = ST_MEM; r_w = 1'b0;
+    rise(); ds_n = 1'b0;
+    rise();
+    @(posedge mclk); #1; s1 = sup_n;
+    rise(); ds_n = 1'b1;
+    @(posedge mclk); #1; s2 = sup_n;
+    ck(!s1 && s2, {what, ", /SUP to the /DS rise"}, $sformatf("sup_n %0b %0b, want 0 1", s1, s2));
+    r_w = 1'b1;
+    rise(); rise();
+  endtask
+
   // As dma_cycle, with the DMA master's /AS Low from after the address rise
   // to one master clock after the next rise. p.565: no Segment Trap
   // Request in a DMA cycle; /SUP to the /DS rise.
@@ -194,6 +212,7 @@ module tb_mmu_dmasync;
       dma_cycle(7'h00, 8'h14, 1'b1, 16'h0034, 1'b0, "DMA read");
       dma_cycle(7'h01, 8'h22, 1'b0, 16'h0122, 1'b1, "DMA write to read-only");
       dma_as_cycle(7'h01, 8'h22, 1'b0, 1'b1, "DMA write to read-only with /AS");
+      dma_handback_ds("DMA write to read-only, handed back with /DS Low");
       dmasync = 1'b1;
       cpu_read(1'b0, 7'h00, 8'hF5, 16'h0115, "CPU after DMA");
       $display("  div %0d done", div);
