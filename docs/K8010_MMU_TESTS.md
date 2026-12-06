@@ -3,8 +3,8 @@
 ## Scope
 
 RTL `rtl/k8010_mmu/z8010_mmu.sv`; replay harness `tb/k8010_mmu/tb_mmu.cpp`
-with `tb/k8010_mmu/mmu_access.h`; vectors `vectors/k8010_mmu/*.vec` (85
-files from 62 tests); make fragment `mk/k8010_mmu.mk`.
+with `tb/k8010_mmu/mmu_access.h`; vectors `vectors/k8010_mmu/*.vec` (90
+files from 67 tests); make fragment `mk/k8010_mmu.mk`.
 
 Sources: z8010_mmu.pdf = Zilog Z8010 MMU Product Specification 00-2046-03
 (pp.559-575; same text and AC table in the October 1988 Z8000 Family Data
@@ -90,6 +90,18 @@ Pokes, applied through `mmu_access.h` before the next `T`:
 * Start state: no reset, strobes High, CLK = 0; the first CLK = 1 record is
   a rising edge.
 
+### Hand-written vectors
+
+No generator makes the vectors below, an exception to docs/VECTOR_FORMAT.md.
+Each was written by a throwaway Python script with expectations worked out
+by hand from the cited rules, then confirmed against the RTL. Each new
+vector, except the control named, fails on the RTL before its change.
+
+* FATL and SWW: TestMMU_FATL_TrapRequest (changed),
+  TestMMU_FATL_SystemDataWriteWarning, TestMMU_SWW_RecordsOnlySWW,
+  TestMMU_FATL_StackWarningAfterFATL, TestMMU_FATL_SystemDataWarningAfterFATL;
+  TestMMU_FATL_NormalWarningAfterFATL is a control.
+
 ## What is covered
 
 All 56 tests record (79 files). Three use `P ACK` (TestStackSegmentBounds,
@@ -147,7 +159,7 @@ silent; the reading taken is stated.
 | 15 | reset state | p.570: reset clears Mode, VTR and DSC; MSEN = 1 if /CS Low; "All other registers are undefined"; AD/PA 3-stated; /SUP, /SEGT not driven; MSEN = 0 -> no response to addresses, commands still work | SPEC + OPEN | the F records of TestReset, TestPassThroughMSENonlyAfterCSLowReset and TestCmd_AccessWithMSENClear hold zeros for the undefined SAR and status registers and the pre-reset contents for descriptors: this implementation's choice, not a silicon claim. Reset also clears the DMA, command and acknowledge latches |
 | 16 | MSEN = 0 / TRNS = 0 | p.564: MSEN clear -> address lines 3-stated; TRNS clear -> {0, SN[6:0], offset} without checks; URS/MST gating still applies | SPEC | TestPassThroughMSENonlyAfterCSLowReset, TestCmd_AccessWithMSENClear |
 | 17 | /SUP on violations | p.571 "asserted during the current bus cycle when any access violation except write warning occurs"; p.564 write warning "no Suppress signal"; FATL: "Suppress signals are generated on this and subsequent CPU violations" | SPEC | TestWriteWarningNoSuppress, TestMMU_FATL_* |
-| 18 | VTR layout and flag rules | Fig.8 p.564 (FATL SWW PWW EXCV CPUIV SLV SYSV RDV); p.564-565: FATL and SWW inhibit trap requests on "subsequent" accesses; p.565 the SWW-setting warning "a Segment Trap Request is generated" | SPEC | layout, capture once, FATL/SWW rules and inhibits. The access that sets FATL or SWW asserts /SEGT; after FATL none does, after SWW only system stack warnings do not. TestMMU_FATL_TrapRequest (RDV, acknowledge, normal-mode read of a system-only segment: /SEGT, VTR 81: the FATL access records FATL only, as an Olivetti M40 diagnostic for the real chip requires; BCSR keeps the first write's 28), TestMMU_FATL_AfterSWW (VTR E0). VSN/VOFF/BCSR keep the first violation. Flags of the instruction that set the first one only OR (Fawcett p.171): two SLVs read 04 (TestViolationCapturedOnce), two system stack warnings 20 (TestMMU_PWW_TwiceInOneInstruction), PWW then SLV 24 (TestMMU_PWW_ThenViolationSameInstruction); after the next first-word fetch a normal-mode warning sets FATL (TestMMU_PWW_ThenNormalWarningLaterInstruction, A0, a control: the rule before the instruction boundary gives the same), even when another MMU translates that fetch (TestMMU_FATL_AfterUntranslatedFetch, SN6 = 1 with URS = 0), a violating first-word fetch sets FATL (TestMMU_FATL_ViolatingFirstWordFetch, 84), and a system stack warning sets SWW (TestMMU_FATL_NotSetOnSystemStackWarning after a data-write PWW, TestMMU_SWW_StackPushDuringTrap, 60). With FATL set a violation asserts /SUP but not /SEGT (TestMMU_FATL_InhibitsTrapRequest). The FATL/SWW vectors and TestSEGTInvariant_TrapPendingMirror put the ignored first-word fetch, in the program's N/S, before each acknowledge (p.565) |
+| 18 | VTR layout and flag rules | Fig.8 p.564 (FATL SWW PWW EXCV CPUIV SLV SYSV RDV); p.564-565: FATL and SWW inhibit trap requests on "subsequent" accesses; p.565 the SWW-setting warning "a Segment Trap Request is generated" | SPEC | layout, capture once, FATL/SWW rules and inhibits. The access that sets FATL or SWW asserts /SEGT; after FATL none does, after SWW only system stack warnings do not. TestMMU_FATL_TrapRequest (RDV, acknowledge, normal-mode read of a system-only segment: /SEGT, VTR 81: the FATL access records FATL only, as an Olivetti M40 diagnostic for the real chip requires; BCSR keeps the first write's 28), TestMMU_FATL_AfterSWW (VTR E0). VSN/VOFF/BCSR keep the first violation. Flags of the instruction that set the first one only OR (Fawcett p.171): two SLVs read 04 (TestViolationCapturedOnce), two system stack warnings 20 (TestMMU_PWW_TwiceInOneInstruction), PWW then SLV 24 (TestMMU_PWW_ThenViolationSameInstruction); after the next first-word fetch a normal-mode warning sets FATL (TestMMU_PWW_ThenNormalWarningLaterInstruction, A0, a control: the rule before the instruction boundary gives the same), even when another MMU translates that fetch (TestMMU_FATL_AfterUntranslatedFetch, SN6 = 1 with URS = 0), a violating first-word fetch sets FATL (TestMMU_FATL_ViolatingFirstWordFetch, 84), and a system stack warning sets SWW (TestMMU_FATL_NotSetOnSystemStackWarning after a data-write PWW, TestMMU_SWW_StackPushDuringTrap, 60). Per Fawcett pp.171-174 a warning sets one of PWW, SWW, FATL: after RDV a system-mode data write into the warning page sets FATL (TestMMU_FATL_SystemDataWriteWarning, 81; Fawcett over the data sheet, whose FATL wording names Normal mode only) and a system stack push warning SWW alone (TestMMU_SWW_RecordsOnlySWW, 41). With FATL set a violation asserts /SUP but not /SEGT (TestMMU_FATL_InhibitsTrapRequest), and a warning adds no flag and no /SEGT (TestMMU_FATL_StackWarningAfterFATL, TestMMU_FATL_SystemDataWarningAfterFATL, TestMMU_FATL_NormalWarningAfterFATL, all 81). The FATL/SWW vectors and TestSEGTInvariant_TrapPendingMirror put the ignored first-word fetch, in the program's N/S, before each acknowledge (p.565) |
 | 19 | VTR priority with several conditions at once | p.564 defines each flag independently | OPEN | one flag per access, order CPUI > SLV > RD > SYS > EXC; parallel comparators in silicon may set every applicable flag. No vector has a multi-flag access |
 | 20 | VSN width | Fig.8 p.564: 0 + 7-bit segment number | SPEC | VSN = SN[6:0]; TestCmd_ReadStatusRegisters reads 0x62 |
 | 21 | BCSR layout | Fig.8 p.564: bits 3:0 status, bit 4 R/W, bit 5 N/S, bits 7:6 = 0 | SPEC | reads 0x28 for a normal-mode write with ST = 1000 |

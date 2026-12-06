@@ -287,21 +287,26 @@ module z8010_mmu (
   // a first-word fetch starts a later instruction.
   logic same_instr;
   assign same_instr = viol_this_instr & ~if1;
-  // FATL: a violation (or a normal-mode warning) with VTR already holding one.
-  logic fatl;
-  assign fatl = viol_captured & ~same_instr & (viol | latched_ns);
-  // SWW: a system stack push into the warning page while a flag is set.
+  // With a flag from an earlier instruction, a system stack push warning sets
+  // SWW; any other violation or warning sets FATL.
+  logic earlier;
   logic sys_stack_warn;
+  logic fatl;
   logic sww;
+  assign earlier        = viol_captured & ~same_instr;
   assign sys_stack_warn = ~viol & ~latched_ns & stack;
-  assign sww = sys_stack_warn & (|viol_type[5:0]) & ~fatl & ~same_instr;
+  assign fatl = earlier & ~sys_stack_warn;
+  assign sww  = earlier & sys_stack_warn & (|viol_type[5:0]);
   // The access that sets FATL or SWW still requests a trap. Once FATL is set
-  // nothing does; once SWW is set, system stack warnings do not. An access
-  // that sets or meets FATL adds no flag beside it.
+  // nothing does; once SWW is set, system stack warnings do not. A warning
+  // sets one of PWW, SWW, FATL; once FATL is set no access adds a flag.
   logic       req;
   logic [7:0] vt_next;
   assign req     = ~viol_type[7] & ~(viol_type[6] & sys_stack_warn);
-  assign vt_next = (viol_captured ? (viol_type | (fatl ? 8'h00 : vbit)) : vbit) | {fatl, sww, 6'b0};
+  assign vt_next = viol_type[7] ? viol_type :
+                   fatl         ? viol_type | 8'h80 :
+                   sww          ? viol_type | 8'h40 :
+                   (viol_captured ? viol_type : 8'h00) | vbit;
 
   // ---- command port: opcode and /CS at the /AS rise, data while /DS is Low -----
   logic [7:0] cmd;
