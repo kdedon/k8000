@@ -59,7 +59,7 @@ rtl/k800x_cpu/        the CPU -- Z8001/2/3/4 in one core
   gen/                  generated from the tables (make gen), committed
     z8000_ctrl_pkg.sv       ctrl_word_t and every enum (hand-maintained)
     z8000_zbus_pkg.sv       the 16 ST codes (hand-maintained)
-    z8000_decode_rom_gen.sv decoder f(w0, w1[3:0]) -> ctrl_word_t
+    z8000_decode_rom_gen.sv decoder f(w0) -> ctrl_word_t
     z8000_mc_pkg.sv         machine-cycle program ROM types
     z8000_mc_rom_gen.sv     program ROM: first word -> form -> program -> cycles
 rtl/k8010_mmu/        z8010_mmu.sv           memory management unit

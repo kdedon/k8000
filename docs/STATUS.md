@@ -111,6 +111,10 @@ utilization in those files, boundary flops included.
   default is unknown. Trace B/W and the odd-address memory word of
   `sys_cpirb_match` and `seg_sys_cpirb_match` already read as the
   converter now writes them.
+- Interrupt sampling: the RTL samples as the last cycle's T3 opens (DB,
+  TM 9.4.6); TM 9.6.1 says the penultimate clock (p.262) and the last
+  clock (p.261). NOP, EX and LDK sample before either; a silicon capture
+  would settle it.
 - DIV/DIVL case 3: the RTL's destination and S differ from the chip's
   (`sys_div_rr_r_large`, masked in the silicon vectors).
 - PUSHL with the pointer as the source pair's low word pushes the
