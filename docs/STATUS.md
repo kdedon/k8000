@@ -12,7 +12,7 @@
 | Serial unit (MULT/DIV/SHIFT) | `make test-serial` | PASS, 5182 operations (2,136 divides at the case 3/4 edges) |
 | Refresh prescaler | `make test-refresh` | PASS, 7 checks |
 | Instruction word capture | `make test-seq-words` | PASS, 17 cases (address register and words 1, 2) |
-| MREQ in an aborted IF1 | `make test-abort-mreq` | PASS, Z8003: /MO held when /ABORT kills MREQ's IF1, Low without the abort |
+| MREQ in an aborted IF1 | `make test-abort-mreq` | PASS, Z8003 and Z8004, 17 cases each: /ABORT at the T2 sample alone (with and without waits), at the first, middle, fourth and last of five Low /WAIT samples, or held, with /MI High or Low and with /STOP: /MI unsampled, /MO held, the next IF1 at the word after MREQ on time; MREQ runs without the abort, with it after the waits, and with it at the first wait sample but no waits |
 | Program paths and repeats | `make test-seq-paths` | PASS, 20 cases on Z8002 and segmented Z8001 (JP/RET cc taken and not taken, shift counts, LDM counts and lengths) |
 | Interrupts against block forms | `make test-blk-irq` | PASS, 918 cases, Z8002 and segmented Z8001 (single forms taken after the instruction, repeat forms between elements) |
 | Condition codes | `make test-cond` | PASS, 256 checks (16 codes, every C Z S P/V) |
