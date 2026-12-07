@@ -272,7 +272,7 @@ module z8030_scc_channel (
   logic [2:0]  n_sd_tx_ones;
   logic [7:0]  n_sd_tx_pipe, n_sd_rx_raw, sd_char;
   logic [3:1]  n_sd_residue;
-  logic [3:0]  sd_err;
+  logic        tx_crc_go, rx_crc_go, rx_crc_b, rx_crc_pre, rx_crc_post, rx_crc_chk;
   logic        n_sd_hunt, n_sd_in_frame, n_sd_rx_chars, n_hunt_latch;
   logic [3:0]  n_sd_rx_ones, n_sd_rx_nb, n_sd_rx_cnt;
   logic [31:14] n_sd_rx_hist;
@@ -286,7 +286,7 @@ module z8030_scc_channel (
   logic [3:0]  sd_slot;
   logic [3:0]  bs_n, bs_w;
   logic [8:0]  bs_win;
-  logic [3:0]  bs_err;
+  logic        bs_par_err;
   logic        n_dp_on, n_dp_search, n_dp_brg, n_dp_fm, n_dp_seen, n_dp_miss1, n_dp_miss2;
   logic [4:0]  n_dp_cnt;
   logic [1:0]  n_dp_adj, n_dp_next, n_dp_miss_n, enc;
@@ -349,8 +349,10 @@ module z8030_scc_channel (
     n_lp_conv = lp_conv; n_lp_drain = lp_drain; lp_loop = 1'b0; lp_rep = 1'b0;
     sd_cut = 1'b0; sd_fill = 16'h0000; sd_slot = 4'd0;
     bs_mode = 1'b0; bs_ext = 1'b0; bs_load = 1'b0; bs_n = 4'd8; bs_w = 4'd8;
-    bs_win = 9'h000; bs_err = 4'h0;
-    sd_out = 1'b1; sd_b = 1'b1; sd_del = 1'b0; sd_done = 1'b0; sd_char = 8'h00; sd_err = 4'h0;
+    bs_win = 9'h000; bs_par_err = 1'b0;
+    sd_out = 1'b1; sd_b = 1'b1; sd_del = 1'b0; sd_done = 1'b0; sd_char = 8'h00;
+    tx_crc_go = 1'b0; rx_crc_go = 1'b0; rx_crc_b = 1'b0; rx_crc_pre = 1'b0; rx_crc_post = 1'b0;
+    rx_crc_chk = 1'b0;
     sd_mode = 1'b0;
     for (int i = 0; i < 16; i++) n_wr[i] = wr[i];
     n_tx_buf = tx_buf; n_tx_shift = tx_shift;
@@ -722,8 +724,7 @@ module z8030_scc_channel (
             n_sd_tx_n = n_sd_tx_n - 5'd1;
             if (n_sd_tx_kind == 2'd0 || sd_cut || !sd_out) n_sd_tx_ones = 3'd0;
             else                                 n_sd_tx_ones = n_sd_tx_ones + 3'd1;
-            if (n_sd_tx_kind == 2'd1 && n_wr[5][0])
-              n_sd_tx_crc = crc_step(n_sd_tx_crc, sd_out, n_wr[5][2]);
+            tx_crc_go = n_sd_tx_kind == 2'd1 && n_wr[5][0];
           end
         end
         n_sd_tx_pipe = {n_sd_tx_pipe[6:0], sd_out};
@@ -768,11 +769,11 @@ module z8030_scc_channel (
           sd_out = n_sd_tx_kind == 2'd2 && !n_wr[5][3] ? sd_fill[sd_slot] : n_sd_tx_sr[0];
           n_sd_tx_sr = {1'b0, n_sd_tx_sr[15:1]};
           n_sd_tx_n = n_sd_tx_n - 5'd1;
-          if (n_sd_tx_kind == 2'd1 && n_sd_tx_crc_on)
-            n_sd_tx_crc = crc_step(n_sd_tx_crc, sd_out, n_wr[5][2]);
+          tx_crc_go = n_sd_tx_kind == 2'd1 && n_sd_tx_crc_on;
         end
         n_txd = sd_out;
       end
+      if (tx_crc_go) n_sd_tx_crc = crc_step(n_sd_tx_crc, sd_out, n_wr[5][2]);
 
       if (tx_edge && !sd_mode && !bs_mode) begin
         if (!tx_en && (n_tx_state == TX_IDLE || n_tx_state == TX_PENDING)) begin
@@ -935,7 +936,7 @@ module z8030_scc_channel (
             end
             n_sd_in_frame = 1'b0;
           end
-          if (n_sd_hunt) n_sd_rx_crc = {16{n_wr[10][7]}};
+          rx_crc_pre = n_sd_hunt;
           // Loop: Go Active On Poll and an EOP (the seventh 1) go on loop;
           // on loop a flag then an EOP with it set take the loop. With Loop
           // Mode cleared the channel leaves at an EOP, or at once in one.
@@ -951,7 +952,7 @@ module z8030_scc_channel (
           if (n_sd_in_frame && !sd_del) begin
             n_sd_rx_hist = {sd_b, n_sd_rx_hist[31:15]};
             if (n_sd_rx_nb < 4'd11) n_sd_rx_nb = n_sd_rx_nb + 4'd1;
-            if (n_sd_rx_nb > 4'd8) n_sd_rx_crc = crc_step(n_sd_rx_crc, n_sd_rx_hist[23], n_wr[5][2]);
+            rx_crc_go = n_sd_rx_nb > 4'd8; rx_crc_b = n_sd_rx_hist[23];
             if (n_sd_rx_nb > 4'd10) begin
               n_sd_rx_cnt = n_sd_rx_cnt + 4'd1;
               if (n_sd_rx_cnt == rx_bits) begin
@@ -959,7 +960,6 @@ module z8030_scc_channel (
               end
             end
           end
-          sd_err = n_sd_rx_crc != 16'hF0B8 ? 4'h4 : 4'h0;
           if (n_sd_rx_raw == n_wr[7]) begin
             if (n_sd_hunt) begin
               n_sd_hunt = 1'b0;
@@ -968,10 +968,10 @@ module z8030_scc_channel (
               // End of Frame; RR1 D3..D1 hold the residue count bit-reversed.
               if (!sd_done) sd_char = sd_snap(n_sd_rx_hist[24:14], rx_bits);
               n_sd_residue = {n_sd_rx_cnt[0], n_sd_rx_cnt[1], n_sd_rx_cnt[2]};
-              rx_push = 1'b1; rx_data = sd_char; rx_err = sd_err | 4'h8;
+              rx_push = 1'b1; rx_data = sd_char; rx_err = 4'h8; rx_crc_chk = 1'b1;
             end
             n_sd_in_frame = 1'b1; n_sd_rx_nb = 4'd0; n_sd_rx_cnt = 4'd0;
-            n_sd_rx_chars = 1'b0; n_sd_rx_crc = {16{n_wr[10][7]}};
+            n_sd_rx_chars = 1'b0; rx_crc_post = 1'b1;
           end else if (sd_done) begin
             // Address search: WR6 (high nibble with WR3 D1) or all 1s.
             if (!n_sd_rx_chars && n_wr[3][2] && sd_char != 8'hFF &&
@@ -979,7 +979,7 @@ module z8030_scc_channel (
               n_sd_in_frame = 1'b0;
             else begin
               n_sd_rx_chars = 1'b1;
-              rx_push = 1'b1; rx_data = sd_char; rx_err = sd_err;
+              rx_push = 1'b1; rx_data = sd_char; rx_err = 4'h0; rx_crc_chk = 1'b1;
             end
           end
         end
@@ -1000,7 +1000,7 @@ module z8030_scc_channel (
           n_sd_rx_hist = {rx_dec, n_sd_rx_hist[31:15]};
           n_sd_sync_out = !bs_ext && sync_match(n_sd_rx_hist[31:16], n_wr[7], n_wr[6], n_wr[4][4], n_wr[10][0]);
           if (n_sd_hunt) begin
-            n_sd_rx_crc = {16{n_wr[10][7]}}; n_sd_rx_cnt = 4'd0; n_sd_rx_pend = 2'd0; n_sd_strip_prev = 1'b1;
+            rx_crc_post = 1'b1; n_sd_rx_cnt = 4'd0; n_sd_rx_pend = 2'd0; n_sd_strip_prev = 1'b1;
             if (bs_ext && !n_sync_pin) begin
               // The bit before /SYNC fell was the first of the character.
               n_sd_rx_cnt = 4'd2; n_sd_hunt = 1'b0;
@@ -1009,7 +1009,7 @@ module z8030_scc_channel (
               if (n_wr[15][4]) `SCC_EXT_RAISE
             end
           end else begin
-            if (n_sd_crc_on) n_sd_rx_crc = crc_step(n_sd_rx_crc, n_sd_rx_hist[15], n_wr[5][2]);
+            rx_crc_go = n_sd_crc_on; rx_crc_b = n_sd_rx_hist[15];
             bs_n = rx_bits + {3'd0, n_wr[4][0]};
             bs_w = bs_n > 4'd8 ? bs_n : 4'd8;
             if (n_sd_rx_pend != 2'd0) begin
@@ -1024,20 +1024,26 @@ module z8030_scc_channel (
             end
             if (bs_load) begin
               bs_win = bs_w == 4'd9 ? n_sd_rx_hist[31:23] : {1'b0, n_sd_rx_hist[31:24]};
-              bs_err = n_sd_rx_crc != 16'h0000 ? 4'h4 : 4'h0;
               // Parity over the data bits and the bit after them.
-              if (n_wr[4][0] && (^(bs_win & ((9'h002 << (bs_n - 4'd1)) - 9'h001)) ^ n_wr[4][1]) == 1'b0)
-                bs_err = bs_err | 4'h1;
+              bs_par_err = n_wr[4][0] && (^(bs_win & ((9'h002 << (bs_n - 4'd1)) - 9'h001)) ^ n_wr[4][1]) == 1'b0;
               n_sd_crc_on = n_wr[3][3] && !n_sd_strip_prev;
               n_sd_strip_prev = n_wr[3][1] && bs_win[7:0] == n_wr[6] &&
                                 !(n_wr[4][5:4] == 2'b01 && n_wr[10][0]);
               if (!n_sd_strip_prev) begin
-                rx_push = 1'b1; rx_data = bs_win[7:0]; rx_err = bs_err;
+                rx_push = 1'b1; rx_data = bs_win[7:0]; rx_err = {3'd0, bs_par_err}; rx_crc_chk = 1'b1;
               end
             end
           end
         end
       end
+
+      // The one CRC checker. SDLC hunt presets first; a pushed character
+      // takes its CRC error from the stepped value; a flag or byte-sync
+      // hunt presets after the check.
+      if (rx_crc_pre) n_sd_rx_crc = {16{n_wr[10][7]}};
+      if (rx_crc_go)  n_sd_rx_crc = crc_step(n_sd_rx_crc, rx_crc_b, n_wr[5][2]);
+      if (rx_crc_chk && n_sd_rx_crc != (sd_mode ? 16'hF0B8 : 16'h0000)) rx_err[2] = 1'b1;
+      if (rx_crc_post) n_sd_rx_crc = {16{n_wr[10][7]}};
 
       if (rx_edge) begin
         if (!sd_mode && !bs_mode) begin
