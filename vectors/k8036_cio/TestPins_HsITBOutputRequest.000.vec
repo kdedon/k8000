@@ -1,0 +1,73 @@
+K8000VEC 1 cio
+test TestPins_HsITBOutputRequest 0
+# hand-written
+# DB p.679-680 Ports with Handshake, Table 1, Interlocked/Strobed/3-Wire, Fig 7-8
+# DB p.693-694 handshake timing; TM 3-3: output port IP set when a byte moves out of the
+#   Output register, cleared when the data register is written
+# TM 2-9: ORE set when a byte moves out of the Output register, cleared by a write; IRF 0
+# DB p.679: an output handshake port drives all its data lines whatever its direction register
+# The handshake steps at each /AS rise; an ack edge between steps is held for the next (ledger
+#   row 10, DECISIONS ack-edge row). The AC rows give only bounds (p.694 rows 10, 15, 22, 23),
+#   so each line moves at a step chosen by this design's step rule
+# DB p.679: ITB = 1: IP only when two bytes can be written; DB p.681: REQUEST active once a transfer
+#   can be made, with ITB once two can; DB p.685 Fig 12 RWS 101 output REQUEST on PC1 (Table 1)
+# exit reset; configure, then enable (DB p.684)
+T 27 00 00 00 0 0F 00 00 00 00 00 0 0
+T 47 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 0C 00 00 4 0F 00 00 00 00 00 0 0
+T 47 0F 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 56 00 00 4 0F 00 00 00 00 00 0 0
+T 47 FF 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 40 00 00 4 0F 00 00 00 00 00 0 0
+T 47 A0 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 42 00 00 4 0F 00 00 00 00 00 0 0
+T 47 28 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 02 00 00 4 0F 00 00 00 00 00 0 0
+T 47 14 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+# the handshake lines come up at the first step after the enable
+T 27 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 47 80 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 27 10 00 00 4 0F 00 00 FF 00 00 A A
+T 47 C0 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 2B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 27 1A 00 00 4 0F 00 00 FF 00 00 A A
+T 47 01 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 2B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 01 FF 00 00 0 A
+T 27 1A 00 00 4 0F 00 01 FF 00 00 0 A
+T 47 02 00 00 4 0F 00 01 FF 00 00 0 A
+T 6B 00 00 00 4 0F 00 01 FF 00 00 0 A
+T 2B 00 00 00 4 0F 00 01 FF 00 00 0 A
+T 6B 00 00 00 4 0F 00 01 FF 00 00 0 A
+T 6B 00 00 00 0 0F 00 01 FF 00 00 0 A
+T 2B 00 00 00 0 0F 00 01 FF 00 00 0 A
+T 6B 00 00 00 0 0F 00 01 FF 00 00 8 A
+T 2B 00 00 00 0 0F 00 01 FF 00 00 8 A
+T 6B 00 00 00 0 0F 00 02 FF 00 00 8 A
+T 6B 00 00 00 4 0F 00 02 FF 00 00 8 A
+T 2B 00 00 00 4 0F 00 02 FF 00 00 8 A
+T 6B 00 00 00 4 0F 00 02 FF 00 00 8 A
+T 2B 00 00 00 4 0F 00 02 FF 00 00 8 A
+T 6B 00 00 00 4 0F 00 02 FF 00 00 0 A
+T 6B 00 00 00 0 0F 00 02 FF 00 00 0 A
+T 2B 00 00 00 0 0F 00 02 FF 00 00 0 A
+T 6B 00 00 00 0 07 00 02 FF 00 00 A A
+T 6B 00 00 00 4 07 00 02 FF 00 00 A A
+T 2B 00 00 00 4 07 00 02 FF 00 00 A A
+T 6B 00 00 00 4 07 00 02 FF 00 00 A A
+F TICKS 53
+F REAL 53
+F MIRRORED 0
+F COINCIDENT 0
+END

@@ -3,8 +3,8 @@
 ## Scope
 
 RTL `rtl/k8036_cio/z8036_cio.sv`; replay harness `tb/k8036_cio/tb_cio.cpp`;
-vectors `vectors/k8036_cio/*.vec` (164 files from 152 tests, 53 partial,
-26 hand-written);
+vectors `vectors/k8036_cio/*.vec` (171 files from 159 tests, 53 partial,
+33 hand-written);
 make fragment `mk/k8036_cio.mk`.
 
 Ports: `ad_in as_n ds_n r_w cs0_n cs1 intack_n iei pclk_fall pa_in pb_in
@@ -129,10 +129,10 @@ Port C pin.
 
 ## What is covered
 
-164 files from 152 tests, all PASS; 531,688 records, 524,309 of them in
-TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 49 files are pin
-samples (the TestPins_* set, 26 of them hand-written); the other 115
-replay bus-level tests. 111 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
+171 files from 159 tests, all PASS; 532,083 records, 524,309 of them in
+TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 56 files are pin
+samples (the TestPins_* set, 33 of them hand-written); the other 115
+replay bus-level tests. 118 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
 with no /AS edge to clock the /AS domain (pattern match, Port C inputs,
 handshake state, the /INT latch). The pin-driven TestPins_* vectors cover
 that domain at full length.
@@ -231,6 +231,13 @@ written for an RTL change fails on the RTL before it.
 | ITB input and input REQUEST | TestPins_HsITBInputRequest | TestG80_9_ITB, TestW2_12_RequestActiveHigh |
 | input pattern freeze: reads neither take the byte nor clear IP while PMF and IP | TestPins_HsInputPatternFreeze | TestW2_13_InputPatternFreeze |
 | Port B lines, Port C polarity on them, no catchers on handshake data | TestPins_HsPortBInputPolarity | TestHandshakeInputIgnoresCatchers, TestW2_16_PortCPolarityOnHandshakeLines (input side) |
+| interlocked output, double buffering, /DAV waits for ACKIN to rise, ORE | TestPins_HsInterlockedOutput | TestG80_9_InterlockedOutput |
+| strobed output | TestPins_HsStrobedOutput | -- |
+| 3-wire output: /DAV on RFD High and DAC Low, DAC takes the byte | TestPins_HsThreeWireOutput | TestW2_11_ThreeWireOutput |
+| deskew: DTS 001 holds /DAV for 4 PCLK | TestPins_HsDeskewOutput | TestW2_14_DeskewDTE.000/.001 |
+| single-buffered output: ORE and IP wait for the take | TestPins_HsSingleBufferedOutput | TestW2_9_SBOutput |
+| ITB output and output REQUEST | TestPins_HsITBOutputRequest | TestW2_10_OutputITB |
+| IMO, output pattern freeze, refused write | TestPins_HsOutputIMOFreeze | TestG80_9_PatternWithIMO, TestW2_13_OutputPatternFreeze |
 
 The handshake vectors move each line at the first /AS step after its
 cause: this design's step rule (ledger row 10, ack-edge hold). The AC
