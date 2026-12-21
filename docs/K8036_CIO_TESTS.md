@@ -3,7 +3,8 @@
 ## Scope
 
 RTL `rtl/k8036_cio/z8036_cio.sv`; replay harness `tb/k8036_cio/tb_cio.cpp`;
-vectors `vectors/k8036_cio/*.vec` (138 files from 126 tests, 53 partial);
+vectors `vectors/k8036_cio/*.vec` (143 files from 131 tests, 53 partial,
+5 hand-written);
 make fragment `mk/k8036_cio.mk`.
 
 Ports: `ad_in as_n ds_n r_w cs0_n cs1 intack_n iei pclk_fall pa_in pb_in
@@ -128,11 +129,10 @@ Port C pin.
 
 ## What is covered
 
-138 files from 126 tests, all PASS; 529,777 records, 524,309 of them in
-TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 24 files are pure
-pin samples (the TestPins_* set), 31 mix pin samples with written bus
-cycles, 83 are written bus cycles only. 85 are complete; 53 are `X
-partial`, nearly all because the test changed port inputs or registers
+143 files from 131 tests, all PASS; 530,300 records, 524,309 of them in
+TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 28 files are pin
+samples (the TestPins_* set, 5 of them hand-written); the other 115
+replay bus-level tests. 90 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
 with no /AS edge to clock the /AS domain (pattern match, Port C inputs,
 handshake state, the /INT latch). The pin-driven TestPins_* vectors cover
 that domain at full length.
@@ -194,6 +194,23 @@ that domain at full length.
    REQUEST is 111), TestPins_UnlistedRWSIsDisabled (010 and 110 act as 000;
    1988 Z8000 Family Data Book p.319).
 
+### Hand-written vectors
+
+No generator in this repository makes the vectors below, an exception to
+docs/VECTOR_FORMAT.md. Small scripts kept outside the repository wrote
+them, with every expected pin worked out by hand from the pages cited in
+its header, then run against the RTL. Every /AS the chip needs is a real record, so
+none is partial: they check what the partial files stop short of. A vector
+written for an RTL change fails on the RTL before it.
+
+| behaviour | vectors | partial files covered |
+|---|---|---|
+| priority order, Current Vector, C/T status codes | TestPins_IntPriorityOrder | TestBUG_CIO_17_PriorityOrder, TestIntACK_Priority, TestG80_10_Fig17CTVector |
+| IUS blocks lower sources, nesting, IP left set asks again | TestPins_IntIUSBlocksLower | TestBUG_CIO_18_IUS_BlocksLowerPriority |
+| continuous C/T interrupts, end of count with IP set (ERR, code 11) | TestPins_IntCounterRepeats | TestCounter_ContinuousMode_RepeatedIRQs |
+| a status write with GCB 0 stops the count | TestPins_IntCounterGCBClearStops | TestCounter_ClearIPIUSWithoutGCB_StopsCounter |
+| DLC, IEO follows IEI, IEI Low blocks /INT, IEO in and after an acknowledge | TestPins_IntDLCAndIEO | TestG80_13_IEOIntackAndDLC |
+
 ### Spec conformance ledger
 
 Verdicts: SPEC = the source settles it and the vectors follow it;
@@ -227,10 +244,11 @@ driver from overlapping the strobes.
 | 15 | counter-mode trigger and gate | rows 12/15/17 p.695: sampled by the counter input's falling edge | SPEC | sampled on the count input's falling edge in Counter mode (DECISIONS) |
 | 16 | register datapath | rows 13/14/30 (from /DS, no PCLK); rows 16/17 float at the /DS rise | SPEC | see What is compared |
 | 17 | cycle teardown vs the next /AS fall | Product Spec Fig 19 (1988 DB p.157) back-to-back cycles: /DS rises after the T3 fall, the next /AS falls at the following T1, so both can land in one sample; p.674 the cycle latch is set by /AS | SPEC | end-of-cycle clears run before the /AS-fall latch, so a back-to-back access is kept. TestTickPinsBackToBackCycles |
+| 18 | OR-PEV vector freeze | DB p.681-682: "the vector is frozen until the corresponding IP is cleared"; TM 3-3 (PS0112): "frozen until the corresponding Interrupt Under Service (IUS) is cleared" | OPEN | the sources disagree; the RTL follows the data book (held until IP clears). Needs silicon |
 
 ## Known gaps
 
-* Rows 7, 13, 15 OPEN; row 4 INFERRED; row 8's sub-count trigger residual.
+* Rows 7, 13, 15, 18 OPEN; row 4 INFERRED; row 8's sub-count trigger residual.
 * 53 partial vectors are compared only up to their `X partial` line.
 * No final-register check (`F REGS` is informational): no test pokes state,
   and a register check would bind the harness to RTL names.

@@ -1,7 +1,9 @@
 # k8000 vector file formats (v1)
 
 The committed vectors are the specification the benches judge against.
-They are generated, never hand-written, except `vectors/k800x_cpu/programs/`. `vectors/` is laid out by device, like `rtl/` and `tb/`:
+They are generated, never hand-written, except `vectors/k800x_cpu/programs/`
+and the files listed under "Hand-written vectors" in docs/K8010_MMU_TESTS.md
+and docs/K8036_CIO_TESTS.md. `vectors/` is laid out by device, like `rtl/` and `tb/`:
 
 | directory                         | content                                   | consumer                        |
 |-----------------------------------|-------------------------------------------|---------------------------------|
