@@ -723,6 +723,13 @@ module z8036_cio (
           else if (!err_v[i]) ct_perr_nx[i] = 1'b1;
         end
       end
+      // A disabled counter/timer holds its initialized state: stopped,
+      // output Low, no IP or error from it. The count is kept.
+      if (!ct_en[i]) begin
+        {ct_nx[i].run, ct_nx[i].tcp, ct_nx[i].out, ct_nx[i].sq2, ct_nx[i].pclr} = '0;
+        ct_ip_set[i]  = 1'b0;
+        ct_perr_nx[i] = 1'b0;
+      end
       if (i == 0 && ece) ct_out0_pre = ct_nx[0].out;
     end
 
@@ -972,9 +979,12 @@ module z8036_cio (
         end
       end
 
-      // End of count sets IP after any write to the same register.
-      for (int i = 0; i < 3; i++)
+      // End of count sets IP after any write to the same register. RCC
+      // stays 0 while the counter/timer is disabled.
+      for (int i = 0; i < 3; i++) begin
         if (!ct_off && ct_ip_set[i]) regs[REG_CT1CS + 6'(i)][CS_IP] <= 1'b1;
+        if (!ct_en[i]) regs[REG_CT1CS + 6'(i)][CT_RCC] <= 1'b0;
+      end
     end
   end
 
