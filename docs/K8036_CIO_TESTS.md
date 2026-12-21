@@ -3,8 +3,8 @@
 ## Scope
 
 RTL `rtl/k8036_cio/z8036_cio.sv`; replay harness `tb/k8036_cio/tb_cio.cpp`;
-vectors `vectors/k8036_cio/*.vec` (156 files from 144 tests, 53 partial,
-18 hand-written);
+vectors `vectors/k8036_cio/*.vec` (157 files from 145 tests, 53 partial,
+19 hand-written);
 make fragment `mk/k8036_cio.mk`.
 
 Ports: `ad_in as_n ds_n r_w cs0_n cs1 intack_n iei pclk_fall pa_in pb_in
@@ -129,10 +129,10 @@ Port C pin.
 
 ## What is covered
 
-156 files from 144 tests, all PASS; 531,270 records, 524,309 of them in
-TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 41 files are pin
-samples (the TestPins_* set, 18 of them hand-written); the other 115
-replay bus-level tests. 103 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
+157 files from 145 tests, all PASS; 531,332 records, 524,309 of them in
+TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 42 files are pin
+samples (the TestPins_* set, 19 of them hand-written); the other 115
+replay bus-level tests. 104 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
 with no /AS edge to clock the /AS domain (pattern match, Port C inputs,
 handshake state, the /INT latch). The pin-driven TestPins_* vectors cover
 that domain at full length.
@@ -223,6 +223,12 @@ written for an RTL change fails on the RTL before it.
 | inverting input detects the opposite pattern | TestPins_PatternPolarity | TestG80_12_DPPInPatternPath |
 | 1's catcher output feeds the pattern | TestPins_PatternOnesCatcher | -- |
 | a disabled port sets no IP | TestPins_PatternMCCRGatesIP | TestG80_3_MCCRGatesPortIPAndOE |
+| an output bit compares the value output, not the pin (open drain held Low) | TestPins_PatternOutputBit | -- |
+
+TestPins_PatternOutputBit fails on the RTL before output bits entered the
+pattern logic from the output register (DB p.681). The change also
+corrected TestPatternAnyTransition: its input on an output pin of Port A
+no longer raises IP (PACS reads 08, not 28).
 
 TestPins_IntNVKeepsIUS and TestPins_IntPortVectorStatus fail on the RTL
 before a bit port read ORE 1 (TM 2-9). That change also corrected the
@@ -269,10 +275,11 @@ driver from overlapping the strobes.
 | 18 | OR-PEV vector freeze | DB p.681-682: "the vector is frozen until the corresponding IP is cleared"; TM 3-3 (PS0112): "frozen until the corresponding Interrupt Under Service (IUS) is cleared" | OPEN | the sources disagree; the RTL follows the data book (held until IP clears). Needs silicon |
 | 19 | bit port ORE and IRF | TM 2-9 (PS0112): "As a bit port, ORE is forced to 1 unless OR-PEV pattern match mode is specified--in which case ORE is forced to 0"; IRF "If the port is an output port or a bit port, this bit is always forced to 0" | SPEC; a port in handshake mode with its enable 0 reads its stored handshake ORE and IRF | PACS/PBCS read and the port vector status. TestPins_IntPortVectorStatus |
 | 20 | base vector read with MIE = 1 | TM 5-3/5-4: "When MIE = 1, reading the base vector register always includes status, independent of the state of the VIS bit"; MIE = 0 reads the unmodified base | SPEC for the port vectors; INFERRED for the C/T vector | a port vector always reads with its status. The C/T vector reads with the status of the highest C/T requesting (IE and IP), and unmodified when none does, against TM 5-3 "always includes status": the sources give no status code for that case. TestPins_IntVectorReadStatus |
+| 21 | pattern input of an output bit | DB p.681: "Output bits used in the pattern-match logic are internally sampled before the invert/noninvert logic"; TM 3-2 the same | SPEC; INFERRED: sampled on the /AS clock like the inputs, and with EOE the C/T output is the value output | TestPins_PatternOutputBit |
 
 ## Known gaps
 
-* Rows 7, 13, 15, 18 OPEN; rows 4, 20 (C/T vector) INFERRED; row 8's sub-count trigger residual.
+* Rows 7, 13, 15, 18 OPEN; rows 4, 20 (C/T vector), 21 (clock, EOE) INFERRED; row 8's sub-count trigger residual.
 * 53 partial vectors are compared only up to their `X partial` line.
 * No final-register check (`F REGS` is informational): no test pokes state,
   and a register check would bind the harness to RTL names.

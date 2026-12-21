@@ -132,6 +132,7 @@ module z8036_cio (
   // Port output registers. Data, not control: a reset leaves them alone.
   logic [7:0] out_a, out_b;
   logic [3:0] out_c;
+  logic [7:0] pb_data;          // Port B output with the counter/timer outputs in
 
   // Port pins sampled at each /AS rise, and the 1's catchers. A catcher
   // sits on each input bit with its Special I/O bit set: a 1 after the
@@ -908,8 +909,11 @@ module z8036_cio (
       {lpm_valid, pm_perr} <= {lpm_valid_nx, pm_perr_nx};
       {hs_drive, hs_mask}  <= {hs_drive_nx, hs_mask_nx};
       if (as_rise) begin
-        pm_s1[0] <= in_a;  pm_s2[0] <= pm_s1[0];
-        pm_s1[1] <= in_b;  pm_s2[1] <= pm_s1[1];
+        // Output bits compare the value being output, ahead of polarity.
+        pm_s1[0] <= (in_a & regs[REG_PADIR]) | (out_a & ~regs[REG_PADIR]);
+        pm_s1[1] <= (in_b & regs[REG_PBDIR]) | (pb_data & ~regs[REG_PBDIR]);
+        pm_s2[0] <= pm_s1[0];
+        pm_s2[1] <= pm_s1[1];
         if (!in_reset) int_latch <= int_latch_now;  // Low IEI blocks the request
       end
 
@@ -1008,7 +1012,7 @@ module z8036_cio (
   // A disabled port floats; an enabled one drives its output bits through
   // the polarity inverters. Special I/O makes an output bit open-drain: a
   // 1 at the pin floats.
-  logic [7:0] pa_lvl, pb_lvl, pb_data;
+  logic [7:0] pa_lvl, pb_lvl;
   logic [3:0] pc_lvl, pc_data;
 
   // With EOE set a counter/timer output stands in for its port's output
