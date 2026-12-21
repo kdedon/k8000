@@ -3,8 +3,8 @@
 ## Scope
 
 RTL `rtl/k8036_cio/z8036_cio.sv`; replay harness `tb/k8036_cio/tb_cio.cpp`;
-vectors `vectors/k8036_cio/*.vec` (146 files from 134 tests, 53 partial,
-8 hand-written);
+vectors `vectors/k8036_cio/*.vec` (156 files from 144 tests, 53 partial,
+18 hand-written);
 make fragment `mk/k8036_cio.mk`.
 
 Ports: `ad_in as_n ds_n r_w cs0_n cs1 intack_n iei pclk_fall pa_in pb_in
@@ -129,10 +129,10 @@ Port C pin.
 
 ## What is covered
 
-146 files from 134 tests, all PASS; 530,510 records, 524,309 of them in
-TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 31 files are pin
-samples (the TestPins_* set, 8 of them hand-written); the other 115
-replay bus-level tests. 93 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
+156 files from 144 tests, all PASS; 531,270 records, 524,309 of them in
+TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 41 files are pin
+samples (the TestPins_* set, 18 of them hand-written); the other 115
+replay bus-level tests. 103 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
 with no /AS edge to clock the /AS domain (pattern match, Port C inputs,
 handshake state, the /INT latch). The pin-driven TestPins_* vectors cover
 that domain at full length.
@@ -213,6 +213,16 @@ written for an RTL change fails on the RTL before it.
 | NV: no vector, IUS still set | TestPins_IntNVKeepsIUS | TestNVInhibitsVectorDriveOnPins |
 | port vector registers read with status whenever MIE = 1 | TestPins_IntVectorReadStatus | TestPAVISVectorModification, TestPBVISVectorModification |
 | port vector status ORE IRF PMF, 000 on error; bit port ORE 1, IRF 0 | TestPins_IntPortVectorStatus | TestPAVISVectorModification |
+| AND level pattern, masked bits, no-match to match only, PMF | TestPins_PatternAndLevel | TestPatternMatchLevel, TestPatternMatchPMSDecode.000/.001, TestPatternIPTransitionSemantics, TestCSNibbleSiliconLayout (status layout), TestASIsTheChipClock |
+| OR mode: a second match gives no second interrupt | TestPins_PatternOrLevel | TestPatternMatchORMode |
+| 0-to-1 and 1-to-0 transitions, short match | TestPins_PatternTransition | TestPatternMatchTransition |
+| any transition | TestPins_PatternAnyTransition | TestPatternAnyTransition |
+| IOE 0: a second match is ignored | TestPins_PatternIOEClear | TestPatternInterruptError.000/.001 (IOE 1 in TestPins_IntPortVectorStatus) |
+| LPM: inputs latched at the match until IP clears | TestPins_PatternLatched | -- |
+| OR-PEV: IP while matched, clear refused, highest bit vector, bit 0 with no match | TestPins_PatternORPEV | TestPatternORPEVLevelIP, TestG80_10_Fig17ORPEVVector |
+| inverting input detects the opposite pattern | TestPins_PatternPolarity | TestG80_12_DPPInPatternPath |
+| 1's catcher output feeds the pattern | TestPins_PatternOnesCatcher | -- |
+| a disabled port sets no IP | TestPins_PatternMCCRGatesIP | TestG80_3_MCCRGatesPortIPAndOE |
 
 TestPins_IntNVKeepsIUS and TestPins_IntPortVectorStatus fail on the RTL
 before a bit port read ORE 1 (TM 2-9). That change also corrected the
