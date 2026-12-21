@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (186 files from 109 tests); make fragment
+`vectors/k8030_scc/*.vec` (189 files from 112 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -106,9 +106,22 @@ hardware-reset state, which is also the RTL's power-up state.
 | SYNCOut (A/B) | only while SYNCDrive |
 | register inventory | `F` records after the last `T` (`TICKS`/`POKES` informational); IUSMask per priority level, SDLC_RxHist D31:D14 and SDLC_Residue D3:D1 only; WR0, RxD, RxStopBit, PendingWR0, PendingWR0Cmd and DPLL_RxBit have no RTL state and are neither poked nor compared; WR2 and WR9 read the chip's register, WR8 the transmit buffer |
 
+### Hand-written vectors
+
+No generator makes the vectors below, an exception to docs/VECTOR_FORMAT.md.
+Each was written by a throwaway Python script with expectations worked out
+by hand from the cited pages, then confirmed against the RTL. Each new
+vector, except the controls named, fails on the RTL before its change.
+
+* Tx Underrun/EOM reset needs Tx Enable (ledger row 25):
+  TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync;
+  TestPins_ResetEOMWithTxEnable is a control. The first two clear WR15
+  before the command, so the interrupt TM p.7-2 adds for it (not built)
+  cannot arise.
+
 ## What is covered
 
-186 files from 109 tests, all PASS. 133 are pure pin vectors (`F POKES
+189 files from 112 tests, all PASS. 136 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -120,6 +133,7 @@ alone is 40, one per phase offset).
 | ext/status, modem | TestPins_ExtStatusDCD, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold |
 | Local Loopback, Auto Echo | TestPins_LocalLoopbackAsync, TestPins_LocalLoopbackCTSInterrupt, TestPins_AutoEchoAsync, TestPins_AutoEchoDCDGates, TestPins_LoopbackAndEchoBoth |
 | BRG and clock mux | TestPins_BRGTimeConstant (2), TestPins_BRGTimeConstantAtReload, TestPins_BRGChannelResetKeepsCount, TestPins_BRGHardwareResetLoadClock, TestPins_BRGRestartResumesCount, TestPins_BRGStartUp, TestPins_TRxCOutBRG, TestG81_8_BRGSourceRTxC, TestG81_8_ClockMuxRouting (2) |
+| Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable |
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3) |
 | async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx |
 | SDLC and SDLC Loop | TestSDLC* (34 files) |
@@ -206,6 +220,7 @@ source is silent; the reading taken is stated.
 | 22 | WR9 Force Hardware Reset and Shift Right/Left | UM p.160, p.21 | SPEC | WR9 keeps the Shift Right/Left bit; only the /AS+/DS reset forces Shift Left. TestPins_WR9HardwareResetKeepsShiftRight |
 | 23 | Local Loopback (WR14 D4) | For: UM010901 PDF p.60 (printed 2-41) 2.6.1 and Fig 2-35; UM010901 PDF p.127 (printed 5-20) 5.2.17 D4; TM PDF p.73-74 (printed 6-8, 6-9) 6.8 and Fig 6-10. Against: the D3 text of UM010901 PDF p.127 (printed 5-20) 5.2.17 and TM PDF p.92 (printed 7-17) 7.1.15, "the TxD pin is connected to RxD as in Local Loopback mode"; 1988 DB PDF p.235 (printed 228), "TxD is RxD" | INFERRED (four texts and both figures against three texts) | transmitter to receiver with no delay, TxD keeps the transmitter, RxD only to the DPLL, /CTS and /DCD not enables; Send Break reaches the receiver (inferred). TestPins_LocalLoopbackAsync: the TestPins_LoopbackTxToRx stimulus without the wire, RxD Low for 600 records, Auto Enables on with both pins High; same pins and reads. TestPins_LocalLoopbackCTSInterrupt: a /CTS fall still raises the ext/status interrupt (/INT Low at the next /AS rise, RR0 64) |
 | 24 | Auto Echo (WR14 D3), alone and with D4 | UM010901 PDF p.60 (printed 2-41) 2.6.2 and Fig 2-36; UM010901 PDF p.127 (printed 5-20) 5.2.17 D3; UM010901 PDF p.114 (printed 5-7) 5.2.4 WR3 D5; TM PDF p.73-74 (printed 6-8, 6-9) 6.8 and Fig 6-11; 1988 DB PDF p.235 (printed 228) | SPEC (Send Break: INFERRED) | TxD = RxD in the same record, receiver on RxD, transmitter unseen; Send Break never reaches TxD (inferred from WR5 D4 "regardless of any data being transmitted" against D3 "Transmitted data is never seen inside or outside the SCC"); /CTS never gates, /DCD gates unless D4 is set too. TestPins_AutoEchoAsync and TestPins_LoopbackAndEchoBoth (RxD carries 5A, C3, the transmitter 47, 4F). In TestPins_AutoEchoDCDGates, RR0 = 44 (Tx buffer empty with /CTS High under Auto Enables) shows /CTS is ignored; RR1 07 shows both characters left |
+| 25 | Reset Tx Underrun/EOM with the transmitter disabled | TM PDF p.77 (printed 7-2) WR0 D7:D6: "If the transmitter is disabled, this command will not reset the latch"; same in UM010901 PDF p.110 (printed 5-3) | SPEC | the command acts only with WR5 D3 set. The sentence after it (an ext/status interrupt with D6 reset while disabled) is not built. /CTS under Auto Enables is not taken as disabling (INFERRED). TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable |
 
 ## Known gaps
 

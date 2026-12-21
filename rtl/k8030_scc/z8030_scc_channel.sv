@@ -459,7 +459,8 @@ module z8030_scc_channel (
       end
       case (wr_reg)
         4'd0: begin
-          if (wr_data[7:6] == 2'b11) n_tx_underrun_eom = 1'b0;
+          // A disabled transmitter keeps the latch set.
+          if (wr_data[7:6] == 2'b11 && n_wr[5][3]) n_tx_underrun_eom = 1'b0;
           if (wr_data[7:6] == 2'b01) n_sd_rx_crc = {16{n_wr[10][7]}};
           if (wr_data[7:6] == 2'b10) n_sd_tx_crc = {16{n_wr[10][7]}};
           case (cmd)
