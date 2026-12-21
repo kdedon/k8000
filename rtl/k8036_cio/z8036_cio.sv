@@ -170,6 +170,10 @@ module z8036_cio (
                                 & regs[REG_PCDIR][3:0]);
       end
     end
+    // A disabled port's catchers are transparent.
+    if (!regs[REG_MCCR][MCCR_PAE]) catch_a_nx = '0;
+    if (!regs[REG_MCCR][MCCR_PBE]) catch_b_nx = '0;
+    if (!regs[REG_MCCR][MCCR_PCE]) catch_c_nx = '0;
   end
 
   logic [7:0] in_a, in_b, in_c8;

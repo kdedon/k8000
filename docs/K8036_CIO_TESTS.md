@@ -3,8 +3,8 @@
 ## Scope
 
 RTL `rtl/k8036_cio/z8036_cio.sv`; replay harness `tb/k8036_cio/tb_cio.cpp`;
-vectors `vectors/k8036_cio/*.vec` (177 files from 165 tests, 53 partial,
-39 hand-written);
+vectors `vectors/k8036_cio/*.vec` (178 files from 166 tests, 53 partial,
+40 hand-written);
 make fragment `mk/k8036_cio.mk`.
 
 Ports: `ad_in as_n ds_n r_w cs0_n cs1 intack_n iei pclk_fall pa_in pb_in
@@ -129,10 +129,10 @@ Port C pin.
 
 ## What is covered
 
-177 files from 165 tests, all PASS; 532,622 records, 524,309 of them in
-TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 62 files are pin
-samples (the TestPins_* set, 39 of them hand-written); the other 115
-replay bus-level tests. 124 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
+178 files from 166 tests, all PASS; 532,692 records, 524,309 of them in
+TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 63 files are pin
+samples (the TestPins_* set, 40 of them hand-written); the other 115
+replay bus-level tests. 125 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
 with no /AS edge to clock the /AS domain (pattern match, Port C inputs,
 handshake state, the /INT latch). The pin-driven TestPins_* vectors cover
 that domain at full length.
@@ -244,9 +244,12 @@ written for an RTL change fails on the RTL before it.
 | timer-mode external gate, single cycle end | TestPins_TimerExternalGate | TestTimerExternalGate |
 | counter-mode count, RCC freeze, end at the TC-th edge | TestPins_CounterExternalCountRCC | TestTimerExternalCount |
 | clearing CT1E: CIP and RCC 0, output Low, no IP, TCB ignored, set IP kept | TestPins_CTEnableClearInitializes | -- |
+| clearing PAE, PCE: 1's catchers transparent | TestPins_PortEnableClearCatchers | -- |
 
 TestPins_CTEnableClearInitializes fails on the RTL before a cleared
-enable put the counter/timer in its initialized state (TM 2-5).
+enable put the counter/timer in its initialized state (TM 2-5), and
+TestPins_PortEnableClearCatchers on the RTL before a cleared port enable
+held the catchers transparent (TM 2-5).
 
 The handshake vectors move each line at the first /AS step after its
 cause: this design's step rule (ledger row 10, ack-edge hold). The AC
@@ -306,6 +309,7 @@ driver from overlapping the strobes.
 | 20 | base vector read with MIE = 1 | TM 5-3/5-4: "When MIE = 1, reading the base vector register always includes status, independent of the state of the VIS bit"; MIE = 0 reads the unmodified base | SPEC for the port vectors; INFERRED for the C/T vector | a port vector always reads with its status. The C/T vector reads with the status of the highest C/T requesting (IE and IP), and unmodified when none does, against TM 5-3 "always includes status": the sources give no status code for that case. TestPins_IntVectorReadStatus |
 | 21 | pattern input of an output bit | DB p.681: "Output bits used in the pattern-match logic are internally sampled before the invert/noninvert logic"; TM 3-2 the same | SPEC; INFERRED: sampled on the /AS clock like the inputs, and with EOE the C/T output is the value output | TestPins_PatternOutputBit |
 | 22 | C/T enable clear | TM 2-5: cleared, the C/T "is put into an initialized state: its IP cannot be set (however, if IP was already set, clearing CT1E does not clear IP), the Count In Progress (CIP) flag is cleared, Read Counter Control (RCC) is forced to 0, and all trigger inputs are ignored"; TM 6-2: the enables "terminate any countdown sequence in progress, inhibit the counter/timer from being triggered, and force the counter output to 0" | SPEC; INFERRED: the count is kept, a held end-of-count error is dropped, a Set IP command still sets IP (the less literal reading of "its IP cannot be set"), the forced Low output is an edge to a linked C/T 2; TCB loads the time constant at once (DB p.682 Fig 10 leaves it open), also assumed by TestPins_CounterExternalCountRCC | TestPins_CTEnableClearInitializes |
+| 23 | port enable clear, catchers | TM 2-5 (PBE): "holds all 1's catchers in a transparent condition", PAE and PCE the same; TM 6-2: "hold the 1's catchers in a reset condition" | SPEC: caught 1s cleared and none caught while the enable is 0 | TestPins_PortEnableClearCatchers |
 
 ## Known gaps
 
