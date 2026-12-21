@@ -1,0 +1,73 @@
+K8000VEC 1 cio
+test TestPins_HsPortBInputPolarity 0
+# hand-written
+# DB p.679-680 Ports with Handshake, Table 1, Interlocked/Strobed/3-Wire, Fig 7-8
+# DB p.693-694 handshake timing; TM 3-3: IP set when a byte moves into the Input register,
+#   cleared when the data register is read (input port)
+# DB p.684: handshake lines ignored until Port C is enabled; MCCR PAE+PCE
+# The handshake steps at each /AS rise; an ack edge between steps is held for the next (ledger
+#   row 10, DECISIONS ack-edge row). The AC rows give only bounds: p.694 rows 3, 13, 16, 19 min 0;
+#   p.692 row 23 /INT within 4 /AS cycles + 600 ns of ACKIN. Each line moves at the first step.
+# Table 1: Port B input: PC1 RFD, PC0 /ACKIN, PC3 REQUEST//WAIT
+# DB p.679: the handshake overrides Port C direction, Port C polarity still applies;
+#   handshake inputs have no 1's catchers, their Special I/O bits are ignored
+# exit reset; configure, then enable (DB p.684)
+T 27 00 00 00 0 0F 00 00 00 00 00 0 0
+T 47 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 27 0C 00 00 0 0F 00 00 00 00 00 0 0
+T 47 0F 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 27 46 00 00 0 0F 00 00 00 00 00 0 0
+T 47 FF 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 27 50 00 00 0 0F 00 00 00 00 00 0 0
+T 47 40 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 27 52 00 00 0 0F 00 00 00 00 00 0 0
+T 47 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 27 58 00 00 0 0F 00 00 00 00 00 0 0
+T 47 FF 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 27 0A 00 00 0 0F 00 00 00 00 00 0 0
+T 47 03 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 27 02 00 00 0 0F 00 00 00 00 00 0 0
+T 47 90 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+# RFD High inside drives PC1 Low through the inverter
+T 27 00 00 00 0 0F 00 00 00 00 00 0 0
+T 47 80 00 00 0 0F 00 00 00 00 00 0 2
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 2
+T 27 12 00 00 0 0F 00 00 00 00 00 0 2
+T 47 C0 00 00 0 0F 00 00 00 00 00 0 2
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 2
+T 6B 00 00 81 1 0F 00 00 00 00 00 0 2
+T 2B 00 00 81 1 0F 00 00 00 00 00 0 2
+T 6B 00 00 81 1 07 00 00 00 00 00 2 2
+T 6B 00 00 00 0 07 00 00 00 00 00 2 2
+T 2B 00 00 00 0 07 00 00 00 00 00 2 2
+T 6B 00 00 00 0 07 00 00 00 00 00 0 2
+T 37 1C 00 00 0 07 00 00 00 00 00 0 2
+T 57 00 00 00 0 17 81 00 00 00 00 0 2
+T 6B 00 00 00 0 07 00 00 00 00 00 0 2
+T 2B 00 00 00 0 07 00 00 00 00 00 0 2
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 2
+# Special I/O ignored: no catcher holds the 1s
+T 6B 00 00 00 1 0F 00 00 00 00 00 0 2
+T 2B 00 00 00 1 0F 00 00 00 00 00 0 2
+T 6B 00 00 00 1 07 00 00 00 00 00 2 2
+T 6B 00 00 00 0 07 00 00 00 00 00 2 2
+T 2B 00 00 00 0 07 00 00 00 00 00 2 2
+T 6B 00 00 00 0 07 00 00 00 00 00 0 2
+T 37 1C 00 00 0 07 00 00 00 00 00 0 2
+T 57 00 00 00 0 17 00 00 00 00 00 0 2
+T 6B 00 00 00 0 07 00 00 00 00 00 0 2
+T 2B 00 00 00 0 07 00 00 00 00 00 0 2
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 2
+F TICKS 52
+F REAL 52
+F MIRRORED 0
+F COINCIDENT 0
+END
