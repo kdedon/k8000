@@ -53,7 +53,12 @@ module z8030_scc_channel (
   output logic        dtr_n,         // WR5 D7, or the transmit request (WR14 D2)
   output logic        trxc_drive,    // WR11 D2
   output logic        sync_drive_o,  // /SYNC is an output (monosync, bisync)
-  output logic        sync_low_o     // ... and is Low: a sync match
+  output logic        sync_low_o,    // ... and is Low: a sync match
+  output logic [2:0]  wreq_mode,     // WR1 D7:D5, the /W//REQ function
+  output logic        req_tx,        // transmit request: buffer empty, not ending a CRC
+  output logic        req_rx,        // receive request: a character at the exit, not locked
+  output logic        tbe,           // RR0 D2
+  output logic        rx_any         // RR0 D0
 );
   /*verilator inline_module*/
 
@@ -1306,6 +1311,11 @@ module z8030_scc_channel (
   assign dtr_req_hi     = ~tx_buf_empty & (wr8_age >= 3'd3) | wr8_age == 3'd3 | wr8_age == 3'd4;
   assign dtr_n          = wr[14][2] ? dtr_req_hi | crc_end : ~wr[5][7];
   assign trxc_drive     = wr[11][2];
+  assign wreq_mode      = wr[1][7:5];
+  assign req_tx         = tx_buf_empty & ~crc_end;
+  assign req_rx         = rx_avail & ~rx_lock;
+  assign tbe            = tx_buf_empty;
+  assign rx_any         = rx_avail;
 
 
 `undef SCC_HUNT

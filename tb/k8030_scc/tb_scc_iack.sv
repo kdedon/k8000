@@ -28,6 +28,8 @@ module tb_scc_iack;
   logic       cs1       = 1'b0;
   logic       intack_n  = 1'b1;
   logic       pclk_rise = 1'b0;
+  logic       pclk_fall = 1'b0;
+  logic [1:0] wreq_out, wreq_drive;   // unused
   logic [1:0] dcd_up    = 2'b11;
   logic [1:0] dcd_dn    = 2'b11;
 
@@ -41,12 +43,12 @@ module tb_scc_iack;
     logic [1:0] txd, rts_n, dtr_n, trxc_out, trxc_drive, sync_out, sync_drive;
     z8030_scc u (
       .clk(clk), .ad_in(ad_in), .as_n(as_n), .ds_n(ds_n), .r_w(r_w),
-      .cs0_n(cs0_n[i]), .cs1(cs1), .intack_n(intack_n), .iei(iei[i]), .pclk_rise(pclk_rise),
+      .cs0_n(cs0_n[i]), .cs1(cs1), .intack_n(intack_n), .iei(iei[i]), .pclk_rise(pclk_rise), .pclk_fall(pclk_fall),
       .rxd(2'b11), .cts_n(2'b11), .dcd_n(i == 0 ? dcd_up : dcd_dn),
       .trxc_rise(2'b00), .trxc_fall(2'b00), .rxc_rise(2'b00), .rxc_fall(2'b00), .sync_in(2'b11),
       .ad_out(ad_out[i]), .ad_drive(ad_drive[i]), .int_n(int_n[i]), .ieo(ieo[i]),
       .txd(txd), .rts_n(rts_n), .dtr_n(dtr_n), .trxc_out(trxc_out), .trxc_drive(trxc_drive),
-      .sync_out(sync_out), .sync_drive(sync_drive));
+      .sync_out(sync_out), .sync_drive(sync_drive), .wreq_out(wreq_out), .wreq_drive(wreq_drive));
   end
 
   // AD as the CPU reads it: the driving SCC, else the pull-ups.
@@ -55,8 +57,8 @@ module tb_scc_iack;
   endfunction
 
   task automatic phase();
-    pclk_rise = 1'b0; @(posedge clk); #1;
-    pclk_rise = 1'b1; @(posedge clk); #1;
+    pclk_rise = 1'b0; pclk_fall = 1'b1; @(posedge clk); #1;
+    pclk_rise = 1'b1; pclk_fall = 1'b0; @(posedge clk); #1;
     pclk_rise = 1'b0;
   endtask
 

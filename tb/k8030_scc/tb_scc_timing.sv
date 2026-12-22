@@ -28,6 +28,8 @@ module tb_scc_timing;
   logic       intack_n = 1'b1;
   logic       iei      = 1'b1;
   logic       pclk_rise = 1'b0;
+  logic       pclk_fall = 1'b0;
+  logic [1:0] wreq_out, wreq_drive;   // unused
   logic [1:0] rxd      = 2'b11;
   logic [1:0] cts_n    = 2'b11;
   logic [1:0] dcd_n    = 2'b11;
@@ -44,13 +46,14 @@ module tb_scc_timing;
   z8030_scc dut (
     .clk(clk),
     .ad_in(ad_in), .as_n(as_n), .ds_n(ds_n), .r_w(r_w),
-    .cs0_n(cs0_n), .cs1(cs1), .intack_n(intack_n), .iei(iei), .pclk_rise(pclk_rise),
+    .cs0_n(cs0_n), .cs1(cs1), .intack_n(intack_n), .iei(iei), .pclk_rise(pclk_rise), .pclk_fall(pclk_fall),
     .rxd(rxd), .cts_n(cts_n), .dcd_n(dcd_n),
     .trxc_rise(trxc_rise), .trxc_fall(trxc_fall), .rxc_rise(rxc_rise), .rxc_fall(rxc_fall), .sync_in(sync_in),
     .ad_out(ad_out), .ad_drive(ad_drive), .int_n(int_n), .ieo(ieo),
     .txd(txd), .rts_n(rts_n), .dtr_n(dtr_n),
     .trxc_out(trxc_out), .trxc_drive(trxc_drive),
-    .sync_out(sync_out), .sync_drive(sync_drive)
+    .sync_out(sync_out), .sync_drive(sync_drive),
+    .wreq_out(wreq_out), .wreq_drive(wreq_drive)
   );
 
   localparam int CH_A = 0;
@@ -78,8 +81,8 @@ module tb_scc_timing;
   // Inputs change 1 ns after the edge, so the chip samples them at the next
   // posedge whatever earlier #1 waits have done to the alignment.
   task automatic phase();
-    pclk_rise = 1'b0; @(posedge clk); #1;
-    pclk_rise = 1'b1; @(posedge clk); #1;
+    pclk_rise = 1'b0; pclk_fall = 1'b1; @(posedge clk); #1;
+    pclk_rise = 1'b1; pclk_fall = 1'b0; @(posedge clk); #1;
     pclk_rise = 1'b0;
   endtask
   // One extra sample with no PCLK rise pulse: used to prove that

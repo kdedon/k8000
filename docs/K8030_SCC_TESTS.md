@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (201 files from 124 tests); make fragment
+`vectors/k8030_scc/*.vec` (207 files from 130 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -49,15 +49,16 @@ END
 Some hand-built vectors list only part of the register inventory in `F`;
 only listed fields are compared.
 
-`T <in:6hex> <in_AD:2hex> <out:5hex> <out_AD:2hex>`
+`T <in:6hex> <in_AD:2hex> <out:5hex or 6hex> <out_AD:2hex>`
 
 * `in` (bit 21 = MSB): `PCLK AS_n DS_n R_W CS0_n CS1 INTACK_n IEI RxD_A
   RxD_B CTS_n_A CTS_n_B DCD_n_A DCD_n_B TRxCIn_A TRxCIn_B TxCIn_A TxCIn_B
   RxCIn_A RxCIn_B SYNCIn_A SYNCIn_B` (TxCIn has no chip pin and is
   ignored; RxCIn is /RTxC)
-* `out` (bit 16 = MSB): `ADDrive INT_n IEO TxD_A TxD_B RTS_n_A RTS_n_B
-  DTR_n_A DTR_n_B TRxCOut_A TRxCOut_B TRxCDrive_A TRxCDrive_B SYNCOut_A
-  SYNCOut_B SYNCDrive_A SYNCDrive_B`
+* `out` (bit 20 = MSB): `WREQOut_A WREQOut_B WREQDrive_A WREQDrive_B
+  ADDrive INT_n IEO TxD_A TxD_B RTS_n_A RTS_n_B DTR_n_A DTR_n_B TRxCOut_A
+  TRxCOut_B TRxCDrive_A TRxCDrive_B SYNCOut_A SYNCOut_B SYNCDrive_A
+  SYNCDrive_B`; a 5-digit field has the /W//REQ bits 0 (floating)
 
 Pokes and final state use register-inventory names: chip-level bare
 (`IntVector IntPending ShiftRight IUSMask`), per channel `A_`/`B_`, arrays
@@ -82,7 +83,7 @@ Each record has two time bases:
 Replay: **one `T` record = one posedge of the master clock `clk`, then
 N-1 more with the inputs held** (N cycles through `--mclk P` /
 `K8000_MCLK`, default `1,2,1,3`). The clock pins are one-master-clock edge
-pulses from the board divider: `pclk_rise`, `rxc_rise/rxc_fall`,
+pulses from the board divider: `pclk_rise/pclk_fall`, `rxc_rise/rxc_fall`,
 `trxc_rise/trxc_fall` ([1:0] per channel), fired on the first master clock
 after the record that changed the level. /RTxC and /TRxC rebuild their
 level per channel and are sampled only at PCLK rises against the level at
@@ -100,10 +101,11 @@ hardware-reset state, which is also the RTL's power-up state.
 
 | pin group | rule |
 |---|---|
-| ADDrive, INT_n, IEO, TxD, RTS_n, DTR_n, TRxCDrive, SYNCDrive (A/B) | every record |
+| ADDrive, INT_n, IEO, TxD, RTS_n, DTR_n, TRxCDrive, SYNCDrive, WREQDrive (A/B) | every record |
 | AD | only while both sides drive it; a drive mismatch is reported as ADDrive |
 | TRxCOut (A/B) | only while TRxCDrive |
 | SYNCOut (A/B) | only while SYNCDrive |
+| WREQOut (A/B) | only while WREQDrive |
 | register inventory | `F` records after the last `T` (`TICKS`/`POKES` informational); IUSMask per priority level, SDLC_RxHist D31:D14 and SDLC_Residue D3:D1 only; WR0, RxD, RxStopBit, PendingWR0, PendingWR0Cmd and DPLL_RxBit have no RTL state and are neither poked nor compared; WR2 and WR9 read the chip's register, WR8 the transmit buffer |
 
 ### Hand-written vectors
@@ -145,10 +147,11 @@ vector, except the controls named, fails on the RTL before its change.
 * Sync-mode loop (row 32): TestPins_SyncLoopX21.
 * /DTR//REQ request (row 33): TestPins_DTRReqAsync, TestPins_DTRReqSyncCRC,
   TestPins_DTRReqIdleWrite.
+* /W//REQ (row 34): TestPins_WReqTxRequest, TestPins_WReqRxRequest, TestPins_WReqWaitTx, TestPins_WReqWaitRx, TestPins_WReqTxSyncCRC, TestPins_WReqTxShortDS.
 
 ## What is covered
 
-201 files from 124 tests, all PASS. 148 are pure pin vectors (`F POKES
+207 files from 130 tests, all PASS. 154 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -157,7 +160,7 @@ alone is 40, one per phase offset).
 | bus interface | TestTickPinsCSGatesBus, TestTickPinsReadRR0, TestTickPinsDirectWrite, TestTickPinsOneAccessPerAS, TestTickPinsRWAndCS1AtDSFall, TestPins_ReadFloatsAtDSRise, TestPins_CSGatesBothHalves, TestPins_AddressLatchedAtASRise, TestPins_ShiftRightAddressing, TestPins_StrayDSIgnored, TestPins_ReadRegisterImages |
 | resets | TestPins_HardwareResetViaASDS, TestPins_BriefASDSOverlapIsNotReset, TestPins_WR9Resets, TestPins_WR9HardwareResetKeepsShiftRight |
 | interrupts and acknowledge | TestTickPinsINTOnRxAvailable, TestTickPinsINTACKVector, TestTickPinsIEIBlocksINTACK, TestINTACKVectorFloatsAtDSRise, TestG81_12_IEOIntackAndDLC, TestW2_19_NVFloatsADDuringINTACK (2), TestTickPinsRXInterruptUnderALConfig, TestPins_TxInterrupt, TestPins_RxInterruptINTACKAndIUS, TestPins_RxIntFirstCharOneShot, TestPins_RR3RxIPFollowsInterrupt (2), TestPins_AckTakesOnlyASLatchedRequest, TestPins_IEILowHoldsINT, TestPins_RR2BStatusAfterNVAck, TestPins_RR2BPollingMIEOff |
-| ext/status, modem | TestPins_ExtStatusDCD, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold, TestPins_SyncInputAsync, TestPins_DTRReqAsync, TestPins_DTRReqSyncCRC, TestPins_DTRReqIdleWrite |
+| ext/status, modem | TestPins_ExtStatusDCD, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold, TestPins_SyncInputAsync, TestPins_DTRReqAsync, TestPins_DTRReqSyncCRC, TestPins_DTRReqIdleWrite, TestPins_WReqTxRequest, TestPins_WReqRxRequest, TestPins_WReqWaitTx, TestPins_WReqWaitRx, TestPins_WReqTxSyncCRC, TestPins_WReqTxShortDS |
 | Local Loopback, Auto Echo | TestPins_LocalLoopbackAsync, TestPins_LocalLoopbackCTSInterrupt, TestPins_AutoEchoAsync, TestPins_AutoEchoDCDGates, TestPins_LoopbackAndEchoBoth |
 | BRG and clock mux | TestPins_ZeroCount, TestPins_ZeroCountIEOff, TestPins_BRGTimeConstant (2), TestPins_BRGTimeConstantAtReload, TestPins_BRGChannelResetKeepsCount, TestPins_BRGHardwareResetLoadClock, TestPins_BRGRestartResumesCount, TestPins_BRGStartUp, TestPins_TRxCOutBRG, TestG81_8_BRGSourceRTxC, TestG81_8_ClockMuxRouting (2) |
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
@@ -256,13 +259,14 @@ source is silent; the reading taken is stated.
 | 31 | Parity in SDLC | TM PDF p.62 (printed 5-13) 5.3.2: "An additional bit, carrying parity information, may be automatically appended to every transmitted character ... This bit is sent in addition to the number of bits specified in WR4 or by the data format"; TM PDF p.59 (printed 5-10) 5.3.1: parity "selected by setting bit D6 [D0] of WR4 ... This also enables parity in the transmitter"; UM010901 PDF p.94, p.98 (printed 4-19, 4-23) the same, D0 for transmit | INFERRED (order, CRC, receive load) | the parity bit follows the character's bits, LSB first, through the zero inserter, and the CRC covers it on both sides. The receiver assembles the character and its parity bit; RR1 D4 and the special condition follow WR4 D1 and WR1 D2 as in async. A parity bit that fits sits above the data; with 8 bits it is dropped. The closing flag's character is not checked; the residue code counts the parity bit as a character bit. TestPins_SDLCParityRx, TestPins_SDLCParityTx |
 | 32 | Loop Mode in monosync and bisync (X.21) | TM PDF p.57-58 (printed 5-8, 5-9) 5.2.3: the transmitter idles "all 1s or all 0s" (Send Break) while the receiver hunts; "When the receiver recognizes a sync character, it leaves Hunt mode and one character time later the transmitter is enabled and begins sending sync characters ... the character boundaries are now aligned"; "Once the receiver leaves Hunt mode the transmitter is activated on the following character boundary"; TM PDF p.88 (printed 7-13) WR10 D4: "must be set before the transmitter can go active in response to a received sync character"; WR10 D1: "The TxD pin is held marking when this mode is selected unless a break condition is programmed ... The break condition, if programmed, is removed"; TM PDF p.84 (printed 7-9) WR5 D4: reset when "character synchronization is achieved" in X21 mode; TM PDF p.97 (printed 7-22) RR10 D1: "set to 1 in the X.21 mode (Loop mode selected while in monosync) when the transmitter goes active" | INFERRED (bit placement, bisync, when it ends) | with WR10 D1, TxD marks (or breaks) until a sync match with WR10 D4 set; at the receiver's next character boundary the transmitter goes on and Send Break clears, the first sync bit leaving on the next transmit clock. It stays on while Loop Mode and Tx Enable hold. RR10 D1 reads it in monosync only. Bisync works the same; External Sync ignores Loop Mode. TestPins_SyncLoopX21 |
 | 33 | /DTR//REQ request (WR14 D2) | TM PDF p.43 (printed 4-8) 4.3.5: "REQUEST goes Low if the transmit buffer is empty at the time, or will go High until the transmit buffer becomes empty ... will follow the state of the transmit buffer even though the transmitter is disabled"; "At the end of CRC transmission, when the closing flag or sync character is loaded into the Transmit Shift register, REQUEST is pulsed High for one PCLK cycle"; TM PDF p.45 (printed 4-10): "follows the state of the transmit buffer exactly", the registers "written ... delayed by some number of PCLK cycles"; UM0109 WR14 D2 (PDF p.179): High "three to four PCLK cycles after the falling edge of /DS"; DS PDF p.18 row 27 TdDSr(REQ) max 5TcPC+300 ns; WR1 text (TM PDF p.79) says the CRC-end pulse is Low, 4.3.4/4.3.5 say High: High taken; pin High after a channel or hardware reset | INFERRED (no hold during a selected access; the two-PCLK minimum width, from TM Fig 4-6, PDF p.46) | with WR14 D2 /DTR//REQ is Low while TBE is set; a write that fills the buffer takes it High at the fourth PCLK rise counting the service (three to four PCLKs after the /DS fall); it goes Low at the PCLK rise that empties the buffer, but not before two PCLKs, so a write into an idle transmitter still gives one falling edge (4.3.5 "one falling edge ... per character"), and is High for the PCLK whose transmit clock loads the flag or sync after a CRC. WR1's "only when the SCC is not selected" (TM PDF p.79) is read as a /W//REQ rule. TestPins_DTRReqAsync, TestPins_DTRReqSyncCRC, TestPins_DTRReqIdleWrite |
+| 34 | /W//REQ: Wait and Request (WR1 D7:D5) | TM PDF p.42-43 (printed 4-7, 4-8) 4.3.1, 4.3.2: on the Z8030 WAIT goes active "in response to DS going active, but only if" WR8 is written with the buffer full or RR8 read with no character, open-drain, "released in response to the falling edge of PCLK"; 4.3.4 (PDF p.43): Request "driven High" while selected but not enabled, Low while the transmit buffer is empty, even with the transmitter disabled, pulsed High for one PCLK as the flag or sync after a CRC loads, High "in response to the falling edge of DS" of the WR8 write; 4.3.6 (PDF p.45): receive the same on a character in the buffer, held High from the read of a special-condition character until Error Reset; Fig 4-5 (PDF p.46): /W//REQ falls 1.5 PCLK after /DTR//REQ, on a PCLK fall; Figs 4-3, 4-4 (PDF p.44) and 4-8 (PDF p.47): the Wait release and the Request assert on the same PCLK fall; 4.3.4: "only one falling edge on REQUEST per character requested"; WR1 text (PDF p.79) says the CRC-end pulse is Low, 4.3.4 says High: High taken; DS PDF p.18 rows 25, 26 TdDS(W), TdDSf(REQ): the /DS-fall assert and release; WR1 (PDF p.79): "only when the SCC is not selected"; DS PDF p.20 (printed 650) TdPC(REQ), TdPC(W): both timed from the PCLK fall | INFERRED (Request held while /DS is Low; Request moves 1.5 PCLK after the status as modelled; a /DS rise drops a held access) | Wait: the pin pulls Low at the /DS fall of a waiting access, the access is held and serviced at the first PCLK rise that sees the buffer ready, and the pin floats at the next PCLK fall. Request: the matching access's service rise takes no status from before it, so /DS Low for one PCLK or less gives no second falling edge. Request: the buffer status is taken at a PCLK rise and reaches the pin at the following fall, not while /DS is Low; the WR8 write or RR8 read releases it at /DS. TestPins_WReqTxRequest, TestPins_WReqRxRequest, TestPins_WReqWaitTx, TestPins_WReqWaitRx, TestPins_WReqTxSyncCRC, TestPins_WReqTxShortDS |
 
 ## Known gaps
 
-* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30-33 INFERRED in whole or part.
+* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30-34 INFERRED in whole or part.
 * Not built: SDLC Loop in FM,
-  /SYNC as an output in SDLC, the re-close after an odd
-  number of /DCD, /CTS or /SYNC transitions, and the /W//REQ pins.
+  /SYNC as an output in SDLC, and the re-close after an odd
+  number of /DCD, /CTS or /SYNC transitions.
 * Local Loopback and Auto Echo are vectored in async x16 only: no sync,
   SDLC or x1 coded case, no Send Break in either mode, no /DCD toggle.
 * Not audited against the sources: SDLC, byte sync and the DPLL (the

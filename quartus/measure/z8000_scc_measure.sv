@@ -3,12 +3,12 @@
 
 module z8000_scc_measure (
   input  logic        clk,
-  input  logic [33:0] in_i,
-  output logic [24:0] out_o
+  input  logic [34:0] in_i,
+  output logic [28:0] out_o
 );
 
-  logic [33:0] in_q;   // in_q[3:2] spare
-  logic [24:0] res;
+  logic [34:0] in_q;   // in_q[3:2] spare
+  logic [28:0] res;
 
   always_ff @(posedge clk) begin
     in_q  <= in_i;
@@ -26,6 +26,7 @@ module z8000_scc_measure (
     .intack_n   (in_q[14]),
     .iei        (in_q[13]),
     .pclk_rise  (in_q[12]),
+    .pclk_fall  (in_q[34]),
     .rxd        (in_q[11:10]),
     .cts_n      (in_q[9:8]),
     .dcd_n      (in_q[7:6]),
@@ -44,7 +45,9 @@ module z8000_scc_measure (
     .trxc_out   (res[5:4]),
     .trxc_drive (res[3:2]),
     .sync_out   (res[24:23]),
-    .sync_drive (res[1:0])
+    .sync_drive (res[1:0]),
+    .wreq_out   (res[26:25]),
+    .wreq_drive (res[28:27])
   );
 
 endmodule

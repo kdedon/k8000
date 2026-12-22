@@ -29,6 +29,8 @@ module tb_scc_async_rx;
   logic       cs0_n    = 1'b1;
   logic       cs1      = 1'b0;
   logic       pclk_rise = 1'b0;
+  logic       pclk_fall = 1'b0;
+  logic [1:0] wreq_out, wreq_drive;   // unused
   logic [1:0] rxd      = 2'b11;
   logic [1:0] rxc_rise = 2'b00;
   logic [1:0] rxc_fall = 2'b00;
@@ -39,18 +41,19 @@ module tb_scc_async_rx;
 
   z8030_scc dut (
     .clk(clk), .ad_in(ad_in), .as_n(as_n), .ds_n(ds_n), .r_w(r_w),
-    .cs0_n(cs0_n), .cs1(cs1), .intack_n(1'b1), .iei(1'b1), .pclk_rise(pclk_rise),
+    .cs0_n(cs0_n), .cs1(cs1), .intack_n(1'b1), .iei(1'b1), .pclk_rise(pclk_rise), .pclk_fall(pclk_fall),
     .rxd(rxd), .cts_n(2'b11), .dcd_n(2'b11),
     .trxc_rise(2'b00), .trxc_fall(2'b00), .rxc_rise(rxc_rise), .rxc_fall(rxc_fall), .sync_in(2'b11),
     .ad_out(ad_out), .ad_drive(ad_drive), .int_n(int_n), .ieo(ieo),
     .txd(txd), .rts_n(rts_n), .dtr_n(dtr_n), .trxc_out(trxc_out), .trxc_drive(trxc_drive),
-    .sync_out(sync_out), .sync_drive(sync_drive));
+    .sync_out(sync_out), .sync_drive(sync_drive), .wreq_out(wreq_out), .wreq_drive(wreq_drive));
 
   // PCLK at half the master clock; /RTxC High for the first half of its period.
   longint cyc = 0;
   always @(posedge clk) begin
     cyc       <= cyc + 1;
     pclk_rise <= cyc[0];
+    pclk_fall <= ~cyc[0];
     rxc_rise  <= {1'b0, cyc % RXC_CLKS == 0};
     rxc_fall  <= {1'b0, cyc % RXC_CLKS == RXC_CLKS / 2};
   end

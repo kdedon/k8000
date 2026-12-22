@@ -13,16 +13,17 @@
 // posedge of the fabric clock `clk`, followed by N-1 more master clocks with
 // inputs held (N cycles through the comma list `--mclk P` / env K8000_MCLK,
 // default "1,2,1,3"). PCLK, /RTxC and /TRxC reach the RTL as one-master-clock
-// edge pulses (pclk_rise, rxc_rise/fall, trxc_rise/fall) on the first master
+// edge pulses (pclk_rise/fall, rxc_rise/fall, trxc_rise/fall) on the first master
 // clock after the record that changed the level. Every output pin is compared
 // after every record's last master clock.
 //
 // Comparison rules (docs/K8030_SCC_TESTS.md "What is compared"):
 //   always:  ADDrive INT_n IEO TxD[A/B] RTS_n[A/B] DTR_n[A/B]
-//            TRxCDrive[A/B] SYNCDrive[A/B]
+//            TRxCDrive[A/B] SYNCDrive[A/B] WREQDrive[A/B]
 //   AD       only while BOTH sides drive it (vector ADDrive && RTL ad_drive)
 //   TRxCOut  only while the vector drives it (TRxCDrive)
 //   SYNCOut  only while the vector drives it (SYNCDrive)
+//   WREQOut  only while the vector drives it (WREQDrive)
 // P records poke the register inventory through tb/k8030_scc/scc_access.h before
 // the next record; F records compare it after the last one.
 
@@ -51,6 +52,7 @@ struct In {
 struct Out {
     bool ad_drive, int_n, ieo;
     bool txd[2], rts_n[2], dtr_n[2], trxc_out[2], trxc_drive[2], sync_out[2], sync_drive[2];
+    bool wreq_out[2], wreq_drive[2];
     uint8_t ad;
 };
 
@@ -79,6 +81,8 @@ static Out decodeOut(unsigned bits, unsigned ad) {
     o.trxc_drive[0] = bits >> 5 & 1; o.trxc_drive[1] = bits >> 4 & 1;
     o.sync_out[0] = bits >> 3 & 1; o.sync_out[1] = bits >> 2 & 1;
     o.sync_drive[0] = bits >> 1 & 1; o.sync_drive[1] = bits & 1;
+    o.wreq_out[0] = bits >> 20 & 1; o.wreq_out[1] = bits >> 19 & 1;
+    o.wreq_drive[0] = bits >> 18 & 1; o.wreq_drive[1] = bits >> 17 & 1;
     o.ad = (uint8_t)ad;
     return o;
 }
@@ -89,6 +93,7 @@ static Out readOut(Vz8030_scc* t) {
         o.txd[c] = t->txd >> c & 1; o.rts_n[c] = t->rts_n >> c & 1; o.dtr_n[c] = t->dtr_n >> c & 1;
         o.trxc_out[c] = t->trxc_out >> c & 1; o.trxc_drive[c] = t->trxc_drive >> c & 1;
         o.sync_out[c] = t->sync_out >> c & 1; o.sync_drive[c] = t->sync_drive >> c & 1;
+        o.wreq_out[c] = t->wreq_out >> c & 1; o.wreq_drive[c] = t->wreq_drive >> c & 1;
     }
     return o;
 }
@@ -106,6 +111,7 @@ static void driveIn(Vz8030_scc* t, const In& i) {
 struct PinLv { bool pclk, rxc[2], trxc[2]; };
 static void setPulses(Vz8030_scc* t, PinLv& lv, const In& i) {
     t->pclk_rise = i.pclk && !lv.pclk;
+    t->pclk_fall = !i.pclk && lv.pclk;
     unsigned rr = 0, rf = 0, tr = 0, tf = 0;
     for (int c = 0; c < 2; c++) {
         rr |= (i.rxc[c] && !lv.rxc[c]) << c;   rf |= (!i.rxc[c] && lv.rxc[c]) << c;
@@ -116,15 +122,16 @@ static void setPulses(Vz8030_scc* t, PinLv& lv, const In& i) {
     t->rxc_rise = rr; t->rxc_fall = rf; t->trxc_rise = tr; t->trxc_fall = tf;
 }
 static void clearPulses(Vz8030_scc* t) {
-    t->pclk_rise = 0; t->rxc_rise = 0; t->rxc_fall = 0; t->trxc_rise = 0; t->trxc_fall = 0;
+    t->pclk_rise = 0; t->pclk_fall = 0; t->rxc_rise = 0; t->rxc_fall = 0; t->trxc_rise = 0; t->trxc_fall = 0;
 }
 
 // One line of the context table.
 static std::string fmtOut(const Out& o) {
     char b[64];
-    snprintf(b, sizeof b, "%d %d %d %d%d %d%d %d%d %d%d %02X",
+    snprintf(b, sizeof b, "%d %d %d %d%d %d%d %d%d %d%d %c%c %02X",
              o.ad_drive, o.int_n, o.ieo, o.txd[0], o.txd[1], o.rts_n[0], o.rts_n[1],
-             o.dtr_n[0], o.dtr_n[1], o.trxc_drive[0], o.trxc_drive[1], o.ad);
+             o.dtr_n[0], o.dtr_n[1], o.trxc_drive[0], o.trxc_drive[1],
+             o.wreq_drive[0] ? '0' + o.wreq_out[0] : 'z', o.wreq_drive[1] ? '0' + o.wreq_out[1] : 'z', o.ad);
     return b;
 }
 static std::string fmtRow(long tick, long pclks, const In& in, const Out& e, const Out& a, const std::string& marks) {
@@ -193,17 +200,17 @@ int main(int argc, char** argv) {
     In idle{}; idle.pclk = false; idle.as_n = idle.ds_n = idle.cs0_n = idle.intack_n = idle.iei = true;
     idle.r_w = true; idle.cs1 = false; idle.ad = 0;
     for (int c = 0; c < 2; c++) { idle.rxd[c] = idle.cts_n[c] = idle.dcd_n[c] = idle.sync[c] = true; }
-    auto initStep = [&](const In& i, bool rise) {
+    auto initStep = [&](const In& i, bool rise, bool fall) {
         top->clk = 0; top->eval(); dump();
         driveIn(top, i);
-        top->pclk_rise = rise;
+        top->pclk_rise = rise; top->pclk_fall = fall;
         top->clk = 1; top->eval(); dump();
-        top->pclk_rise = 0;
+        top->pclk_rise = 0; top->pclk_fall = 0;
     };
     auto initPclks = [&](In i, int n) {
         for (int k = 0; k < n; k++) {
-            initStep(i, true); initStep(i, false);
-            initStep(i, false); initStep(i, false);
+            initStep(i, true, false); initStep(i, false, false);
+            initStep(i, false, true); initStep(i, false, false);
         }
     };
     In hwres = idle; hwres.as_n = hwres.ds_n = false;
@@ -286,6 +293,10 @@ int main(int argc, char** argv) {
             cmp(exp.trxc_drive[1] == got.trxc_drive[1], "TRxCDrive_B");
             cmp(exp.sync_drive[0] == got.sync_drive[0], "SYNCDrive_A");
             cmp(exp.sync_drive[1] == got.sync_drive[1], "SYNCDrive_B");
+            cmp(exp.wreq_drive[0] == got.wreq_drive[0], "WREQDrive_A");
+            cmp(exp.wreq_drive[1] == got.wreq_drive[1], "WREQDrive_B");
+            if (exp.wreq_drive[0]) cmp(exp.wreq_out[0] == got.wreq_out[0], "WREQOut_A");
+            if (exp.wreq_drive[1]) cmp(exp.wreq_out[1] == got.wreq_out[1], "WREQOut_B");
             if (exp.trxc_drive[0]) cmp(exp.trxc_out[0] == got.trxc_out[0], "TRxCOut_A");
             if (exp.trxc_drive[1]) cmp(exp.trxc_out[1] == got.trxc_out[1], "TRxCOut_B");
             if (exp.sync_drive[0]) cmp(exp.sync_out[0] == got.sync_out[0], "SYNCOut_A");
@@ -340,7 +351,7 @@ int main(int argc, char** argv) {
     if (!quiet) {
         if (firstTick >= 0) {
             printf("  ---- context: inputs | expected | actual (RTL) ----\n");
-            printf("   tick   pclk  P ADRcCIe AD Rx CT DC XT | drv INT IEO TxD RTS DTR TRxC AD | drv INT IEO TxD RTS DTR TRxC AD\n");
+            printf("   tick   pclk  P ADRcCIe AD Rx CT DC XT | drv INT IEO TxD RTS DTR TRxC WR AD | drv INT IEO TxD RTS DTR TRxC WR AD\n");
             for (auto& r : ctx) printf("%s\n", r.c_str());
             for (auto& r : after) printf("%s\n", r.c_str());
             printf("  (inputs: A=/AS low D=/DS low R/W c=/CS0 low C=CS1 high I=/INTACK low e=IEI high;\n");
