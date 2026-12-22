@@ -827,10 +827,11 @@ module z8036_cio (
       rd_data = cyc_reg[0] ? ct_rd[7:0] : ct_rd[15:8];
     else if (cyc_reg == REG_CVEC)
       rd_data = mie && src_any ? (regs[REG_MICR][5] ? src_vec(src_idx, 1'b0) : ack_vec) : 8'hFF;
-    // A vector register reads with its status while its source requests.
-    else if (cyc_reg == 6'h02 && mie && src_req[1])
+    // With MIE set a port vector always reads with its status; the
+    // counter/timer vector only while one of them requests.
+    else if (cyc_reg == 6'h02 && mie)
       rd_data = src_vec(3'd1, 1'b1);
-    else if (cyc_reg == 6'h03 && mie && src_req[3])
+    else if (cyc_reg == 6'h03 && mie)
       rd_data = src_vec(3'd3, 1'b1);
     else if (cyc_reg == 6'h04 && mie && |{src_req[0], src_req[2], src_req[4]})
       rd_data = src_vec(src_req[0] ? 3'd0 : src_req[2] ? 3'd2 : 3'd4, 1'b1);
