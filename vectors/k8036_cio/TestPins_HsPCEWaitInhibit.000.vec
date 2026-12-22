@@ -1,0 +1,68 @@
+K8000VEC 1 cio
+test TestPins_HsPCEWaitInhibit 0
+# hand-written
+# TM 2-5 (PCE): "while this bit is cleared to 0, the handshake logic for Ports A and B is forced
+#   into an idle state and the internal Acknowledge Input (ACKIN) signal is forced High"
+# TM 2-5 / DB p.684: a disabled Port C floats its lines; DB p.679 Table 1: Port A: PC3 RFD or
+#   /DAV out, PC2 /ACKIN in, PC1 REQUEST//WAIT
+# Handshake lines appear at the first /AS step after the enable (ledger row 10, this design's step rule)
+# TM 2-7 Fig 2-5 RWS 001: output /WAIT on PC1 (DB p.679 Table 1); DB p.681: /WAIT holds a write
+#   to a full output port. DB p.684: before the ports are enabled "REQUEST and WAIT cannot be
+#   asserted", so with PCE 0 the write completes and replaces the Output register
+# /WAIT (PC1) drives High from the enable itself; the other lines wait for the next step
+# exit reset; configure Port A handshake, then enable
+T 27 00 00 00 0 0F 00 00 00 00 00 0 0
+T 47 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 0C 00 00 4 0F 00 00 00 00 00 0 0
+T 47 0F 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 56 00 00 4 0F 00 00 00 00 00 0 0
+T 47 FF 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 40 00 00 4 0F 00 00 00 00 00 0 0
+T 47 80 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 42 00 00 4 0F 00 00 00 00 00 0 0
+T 47 08 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 02 00 00 4 0F 00 00 00 00 00 0 0
+T 47 04 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 27 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 47 80 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 27 10 00 00 4 0F 00 00 FF 00 00 0 0
+T 47 C0 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 2B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 27 1A 00 00 4 0F 00 00 FF 00 00 0 0
+T 47 11 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 2B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+# Output register full: the write is not held and replaces 11
+T 27 1A 00 00 4 0F 00 00 FF 00 00 0 0
+T 47 22 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 2B 00 00 00 4 0F 00 00 FF 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 FF 00 00 0 0
+# PCE set: 22 moves to the Buffer; /DAV Low, /WAIT High
+T 27 02 00 00 4 0F 00 00 FF 00 00 0 0
+T 47 14 00 00 4 0F 00 00 FF 00 00 2 2
+T 6B 00 00 00 4 0F 00 00 FF 00 00 2 2
+T 2B 00 00 00 4 0F 00 00 FF 00 00 2 2
+T 6B 00 00 00 4 07 00 22 FF 00 00 2 A
+T 6B 00 00 00 0 07 00 22 FF 00 00 2 A
+T 2B 00 00 00 0 07 00 22 FF 00 00 2 A
+T 6B 00 00 00 0 07 00 22 FF 00 00 A A
+T 6B 00 00 00 4 07 00 22 FF 00 00 A A
+T 2B 00 00 00 4 07 00 22 FF 00 00 A A
+T 6B 00 00 00 4 07 00 22 FF 00 00 A A
+F TICKS 48
+F REAL 48
+F MIRRORED 0
+F COINCIDENT 0
+END

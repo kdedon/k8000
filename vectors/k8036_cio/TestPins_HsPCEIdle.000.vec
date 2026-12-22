@@ -1,0 +1,68 @@
+K8000VEC 1 cio
+test TestPins_HsPCEIdle 0
+# hand-written
+# TM 2-5 (PCE): "while this bit is cleared to 0, the handshake logic for Ports A and B is forced
+#   into an idle state and the internal Acknowledge Input (ACKIN) signal is forced High"; TM 6-2:
+#   until PCE is set "the handshake logic for Ports A and B is forced into an idle state"
+# TM 2-5 / DB p.684: a disabled Port C floats its lines; DB p.684: handshake lines ignored until
+#   Port C is enabled
+# DB p.679 Table 1: Port A: PC3 RFD or /DAV out, PC2 /ACKIN in
+# Handshake lines appear at the first /AS step after the enable (ledger row 10, this design's step rule)
+# Interlocked input (DB p.679)
+# exit reset; Port A handshake enabled, Port C not
+T 27 00 00 00 0 0F 00 00 00 00 00 0 0
+T 47 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 0C 00 00 4 0F 00 00 00 00 00 0 0
+T 47 0F 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 56 00 00 4 0F 00 00 00 00 00 0 0
+T 47 FF 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 40 00 00 4 0F 00 00 00 00 00 0 0
+T 47 40 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 42 00 00 4 0F 00 00 00 00 00 0 0
+T 47 00 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 02 00 00 4 0F 00 00 00 00 00 0 0
+T 47 04 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 00 00 00 4 0F 00 00 00 00 00 0 0
+T 47 80 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 10 00 00 4 0F 00 00 00 00 00 0 0
+T 47 C0 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 2B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+# ACKIN falls with PCE 0: RFD floats, nothing is latched
+T 6B 00 5A 00 0 0F 00 00 00 00 00 0 0
+T 2B 00 5A 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 5A 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 2B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+# PCE set: RFD comes up High at the next step
+T 27 02 00 00 4 0F 00 00 00 00 00 0 0
+T 47 14 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 2B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 8 8
+T 6B 00 33 00 0 0F 00 00 00 00 00 8 8
+T 2B 00 33 00 0 0F 00 00 00 00 00 8 8
+T 6B 00 33 00 0 07 00 00 00 00 00 0 8
+T 6B 00 00 00 4 07 00 00 00 00 00 0 8
+T 2B 00 00 00 4 07 00 00 00 00 00 0 8
+T 6B 00 00 00 4 07 00 00 00 00 00 8 8
+T 37 1A 00 00 4 07 00 00 00 00 00 8 8
+T 57 00 00 00 4 17 33 00 00 00 00 8 8
+T 6B 00 00 00 4 07 00 00 00 00 00 8 8
+T 2B 00 00 00 4 07 00 00 00 00 00 8 8
+T 6B 00 00 00 4 0F 00 00 00 00 00 8 8
+F TICKS 49
+F REAL 49
+F MIRRORED 0
+F COINCIDENT 0
+END

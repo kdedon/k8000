@@ -407,7 +407,12 @@ module z8036_cio (
       // An ack edge between steps is held, so a short pulse still counts:
       // each step moves the ack one edge.
       lack = hs_pl[p] && hs_isin[p] ? !ct[2].out : pc_in[ackb] ^ regs[REG_PCPOL][3'(ackb)];
-      if ((as_rise || hs_wclk[p]) && !in_reset && hs_on[p]) begin
+      // With PCE 0 the handshake idles and its internal ACKIN is High,
+      // which ends an interlock wait like an ACKIN rise.
+      if (!regs[REG_MCCR][MCCR_PCE]) begin
+        {s.pack, s.pnd, s.aw, lack} = 4'b1001;
+      end
+      if ((as_rise || hs_wclk[p]) && !in_reset && hs_on[p] && regs[REG_MCCR][MCCR_PCE]) begin
         ack    = hs_pl[p] && hs_isin[p] ? !ct[2].out : in_c[ackb];
         ack    = s.pnd || ack != s.pack ? !s.pack : s.pack;
         if (s.pnd && s.pack) din = s.ad;
@@ -777,7 +782,8 @@ module z8036_cio (
       hs_wr_ok[p] = 1'b1;
       if ((hs_acc || hs_rel) && hs_on[p] && cyc_reg == REG_PAD + 6'(p)) begin
         if (hs_rel) wait_nx = 1'b0;
-        if (hs_acc && ((hs_rws[p] == 3'd3 && !s.irf) || (hs_rws[p] == 3'd1 && !s.ore))) begin
+        if (hs_acc && regs[REG_MCCR][MCCR_PCE]
+            && ((hs_rws[p] == 3'd3 && !s.irf) || (hs_rws[p] == 3'd1 && !s.ore))) begin
           wait_nx     = 1'b1;
           hs_wr_ok[p] = 1'b0;
         end else if (r_w) begin
@@ -1013,7 +1019,7 @@ module z8036_cio (
     hs_msk = hs_mask;
     for (int p = 0; p < 2; p++) begin
       reqb = (p == 1 && !hs_tw[p]) ? 2'd3 : 2'd1;
-      if (hs_on[p] && (hs_rws[p] == 3'd1 || hs_rws[p] == 3'd3)) begin
+      if (hs_on[p] && regs[REG_MCCR][MCCR_PCE] && (hs_rws[p] == 3'd1 || hs_rws[p] == 3'd3)) begin
         w = wait_stall && owned && !ds_n && cyc_reg == REG_PAD + 6'(p) && !hs_wready[p];
         hs_msk[reqb] = 1'b1;
         hs_drv[reqb] = !w;
@@ -1054,7 +1060,7 @@ module z8036_cio (
   assign pa_oe    = regs[REG_MCCR][MCCR_PAE] ? ~pa_dir & ~(regs[REG_PASIO] & pa_lvl) : 8'h00;
   assign pb_oe    = regs[REG_MCCR][MCCR_PBE] ? ~pb_dir & ~(regs[REG_PBSIO] & pb_lvl) : 8'h00;
   // Special I/O makes the handshake lines open-drain too.
-  assign pc_oe    = ((regs[REG_MCCR][MCCR_PCE] ? ~regs[REG_PCDIR][3:0] : 4'h0) | hs_msk)
+  assign pc_oe    = (regs[REG_MCCR][MCCR_PCE] ? ~regs[REG_PCDIR][3:0] | hs_msk : 4'h0)
                     & ~(regs[REG_PCSIO][3:0] & pc_out);
 
   // verilator lint_off UNUSEDSIGNAL

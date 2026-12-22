@@ -3,8 +3,8 @@
 ## Scope
 
 RTL `rtl/k8036_cio/z8036_cio.sv`; replay harness `tb/k8036_cio/tb_cio.cpp`;
-vectors `vectors/k8036_cio/*.vec` (178 files from 166 tests, 53 partial,
-40 hand-written);
+vectors `vectors/k8036_cio/*.vec` (184 files from 172 tests, 53 partial,
+46 hand-written);
 make fragment `mk/k8036_cio.mk`.
 
 Ports: `ad_in as_n ds_n r_w cs0_n cs1 intack_n iei pclk_fall pa_in pb_in
@@ -129,10 +129,10 @@ Port C pin.
 
 ## What is covered
 
-178 files from 166 tests, all PASS; 532,692 records, 524,309 of them in
-TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 63 files are pin
-samples (the TestPins_* set, 40 of them hand-written); the other 115
-replay bus-level tests. 125 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
+184 files from 172 tests, all PASS; 533,112 records, 524,309 of them in
+TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 69 files are pin
+samples (the TestPins_* set, 46 of them hand-written); the other 115
+replay bus-level tests. 131 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
 with no /AS edge to clock the /AS domain (pattern match, Port C inputs,
 handshake state, the /INT latch). The pin-driven TestPins_* vectors cover
 that domain at full length.
@@ -245,11 +245,30 @@ written for an RTL change fails on the RTL before it.
 | counter-mode count, RCC freeze, end at the TC-th edge | TestPins_CounterExternalCountRCC | TestTimerExternalCount |
 | clearing CT1E: CIP and RCC 0, output Low, no IP, TCB ignored, set IP kept | TestPins_CTEnableClearInitializes | -- |
 | clearing PAE, PCE: 1's catchers transparent | TestPins_PortEnableClearCatchers | -- |
+| PCE 0 idles the handshakes: lines float, ACKIN not seen, starts at PCE | TestPins_HsPCEIdle | -- |
+| clearing PCE holds the handshake; setting it resumes | TestPins_HsPCEClearHolds | -- |
+| an ACKIN rise during idle is not lost: the forced-High ACKIN ends the interlock | TestPins_HsPCEAckRiseInput, TestPins_HsPCEAckRiseOutput | -- |
+| PCE 0: no /WAIT, a write to a full output port replaces the Output register | TestPins_HsPCEWaitInhibit | -- |
+| ACKIN Low when PCE is set reads as a fall (INFERRED) | TestPins_HsPCEAckLowAtEnable | -- |
 
 TestPins_CTEnableClearInitializes fails on the RTL before a cleared
 enable put the counter/timer in its initialized state (TM 2-5), and
 TestPins_PortEnableClearCatchers on the RTL before a cleared port enable
-held the catchers transparent (TM 2-5).
+held the catchers transparent (TM 2-5). TestPins_HsPCEIdle and
+TestPins_HsPCEClearHolds fail on the RTL before PCE gated the handshakes
+(TM 2-5); TestPins_HsPCEAckRiseInput and HsPCEAckRiseOutput fail on the
+RTL before the forced-High ACKIN cleared the interlock wait (deadlock).
+
+Fourteen older handshake vectors ran handshakes with PCE 0 and Port C
+direction 0, against TM 2-5 (the handshakes idle until PCE is set).
+Their setup now writes PCDIR = 0F and sets PCE with the port enables;
+their headers cite the pages for the behaviour they check:
+TestPins_HandshakeLineOpenDrain, InputRequestRWS111,
+InputWaitReleasesOnACKIN, OutputWaitHoldsWrite,
+PulsedInputHoldsRFDForPulse, PulsedInputShortOneShot,
+PulsedOutputDAVWidthFromTimeConstant (.000, .001),
+StrobedACKINBetweenASRises, StrobedDataLatchedAtACKINFall,
+ThreeWireDACFallsWithDAV and UnlistedRWSIsDisabled (.000-.002).
 
 The handshake vectors move each line at the first /AS step after its
 cause: this design's step rule (ledger row 10, ack-edge hold). The AC
@@ -310,10 +329,12 @@ driver from overlapping the strobes.
 | 21 | pattern input of an output bit | DB p.681: "Output bits used in the pattern-match logic are internally sampled before the invert/noninvert logic"; TM 3-2 the same | SPEC; INFERRED: sampled on the /AS clock like the inputs, and with EOE the C/T output is the value output | TestPins_PatternOutputBit |
 | 22 | C/T enable clear | TM 2-5: cleared, the C/T "is put into an initialized state: its IP cannot be set (however, if IP was already set, clearing CT1E does not clear IP), the Count In Progress (CIP) flag is cleared, Read Counter Control (RCC) is forced to 0, and all trigger inputs are ignored"; TM 6-2: the enables "terminate any countdown sequence in progress, inhibit the counter/timer from being triggered, and force the counter output to 0" | SPEC; INFERRED: the count is kept, a held end-of-count error is dropped, a Set IP command still sets IP (the less literal reading of "its IP cannot be set"), the forced Low output is an edge to a linked C/T 2; TCB loads the time constant at once (DB p.682 Fig 10 leaves it open), also assumed by TestPins_CounterExternalCountRCC | TestPins_CTEnableClearInitializes |
 | 23 | port enable clear, catchers | TM 2-5 (PBE): "holds all 1's catchers in a transparent condition", PAE and PCE the same; TM 6-2: "hold the 1's catchers in a reset condition" | SPEC: caught 1s cleared and none caught while the enable is 0 | TestPins_PortEnableClearCatchers |
+| 24 | PCE and the A/B handshakes | TM 2-5 (PCE): "while this bit is cleared to 0, the handshake logic for Ports A and B is forced into an idle state and the internal Acknowledge Input (ACKIN) signal is forced High"; TM 6-2 the same; TM 2-5 / DB p.684: a disabled Port C floats its lines | SPEC: no step, ACKIN High inside (an interlock wait ends as on a rise), Port C lines and /WAIT off, so a write to a full output port completes and replaces the Output register (DB p.684: "REQUEST and WAIT cannot be asserted"); INFERRED: the handshake keeps its bytes and state and resumes when PCE is set; an ACKIN pin Low then reads as a fall for interlocked and strobed ports, not for a pulsed one (C/T 3 sees no trigger edge); clearing PCE during a pulsed output's C/T 3 pulse also stops C/T 3, so the held handshake can stall. CONFLICT, for the bidirectional batch: the idle handshake still moves the Buffer up on a CPU read and can raise IP, and the deskew count keeps running, against TM 6-2 ("IPs cannot be set" before the enable) | TestPins_HsPCEIdle, TestPins_HsPCEClearHolds, TestPins_HsPCEAckRiseInput, TestPins_HsPCEAckRiseOutput, TestPins_HsPCEWaitInhibit, TestPins_HsPCEAckLowAtEnable |
 
 ## Known gaps
 
-* Rows 7, 13, 15, 18 OPEN; rows 4, 20 (C/T vector), 21 (clock, EOE), 22 (count, error, Set IP) INFERRED; row 8's sub-count trigger residual.
+* Rows 7, 13, 15, 18 OPEN; rows 4, 20 (C/T vector), 21 (clock, EOE), 22 (count, error, Set IP), 24 (held state) INFERRED; row 8's sub-count trigger residual.
+* A port vector read in the sample of an /AS rise shows status one step older than the command/status register read in that sample.
 * 53 partial vectors are compared only up to their `X partial` line; the
   hand-written vectors check the behaviour they stop short of.
 * No final-register check (`F REGS` is informational): no test pokes state,
