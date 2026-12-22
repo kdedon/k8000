@@ -885,14 +885,14 @@ F A_TxIP 0
 F A_RxIntNextChar 0
 F A_RxIntForced 1
 F A_RxLocked 0
-F A_ExtIP 0
+F A_ExtIP 1
 F A_DcdLatch 0
 F A_CtsLatch 0
 F A_DcdSync0 0
 F A_DcdSync1 0
 F A_CtsSync0 0
 F A_CtsSync1 0
-F A_ExtLatchClosed 0
+F A_ExtLatchClosed 1
 F A_BreakLatch 0
 F A_UnderrunLatch 1
 F A_PendingWR0 0

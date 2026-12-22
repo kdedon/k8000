@@ -367,7 +367,7 @@ F A_DPLL_TxLine 1
 F A_DPLL_TxRaw 1
 F A_DPLL_RxPrev 1
 F A_DPLL_RxBit 1
-F A_HuntLatch 1
+F A_HuntLatch 0
 F A_SyncPin 1
 F B_WR0 0
 F B_WR1 0

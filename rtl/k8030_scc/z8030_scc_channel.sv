@@ -169,7 +169,8 @@ module z8030_scc_channel (
   logic hunt_rr0, zc_rr0;
   // Zero Count is never latched, and 0 with WR15 D1 clear.
   assign zc_rr0 = brg_zc & wr[15][1];
-  assign hunt_rr0 = (ext_latch_closed ? hunt_latch : (ext_sync ? ~sync_pin : sd_hunt)) & sync_mode;
+  assign hunt_rr0 = ext_latch_closed ? hunt_latch :
+                    (sync_mode && !ext_sync) ? sd_hunt : ~sync_pin & ~wr[11][7];
 
   always_comb begin
     case (rd_reg)
@@ -319,8 +320,10 @@ module z8030_scc_channel (
     endcase
   endfunction
 
-  // RR0 D4: 1 while /SYNC is Low in External Sync, else Hunt.
-`define SCC_HUNT (is_ext_sync(n_wr[4][5:2]) ? ~n_sync_pin : n_sd_hunt)
+  // RR0 D4: Hunt in monosync, bisync and SDLC; else 1 while /SYNC is Low,
+  // 0 with the crystal oscillator.
+`define SCC_HUNT ((n_wr[4][3:2] == 2'b00 && !is_ext_sync(n_wr[4][5:2])) ? n_sd_hunt : \
+                  ~n_sync_pin & ~n_wr[11][7])
 
   // The newest line bits against the receive sync, left-justified in WR7:WR6.
   function automatic logic sync_match(input logic [15:0] h, input logic [7:0] w7, input logic [7:0] w6,
@@ -443,6 +446,7 @@ module z8030_scc_channel (
       n_dp_miss1 = 1'b0; n_dp_miss2 = 1'b0; n_dp_cnt = 5'd16; n_dp_adj = 2'd0; n_dp_next = 2'd0;
       n_dp_miss_n = 2'd0; n_dp_clk = 1'b0; n_dp_rx_in = 1'b1; n_dp_rxo = 1'b1; n_dp_txo = 1'b1;
       n_tx_line = 1'b1; n_tx_raw = 1'b1; n_rx_prev = 1'b1;
+      n_sync_pin = sync_in;
     end
 
     if (wr_en) begin
@@ -547,8 +551,10 @@ module z8030_scc_channel (
     end
 
     if (pclk_rise) begin
-      // /SYNC: in External Sync both edges are ext/status transitions.
-      if (is_ext_sync(n_wr[4][5:2]) && n_sync_pin != sync_in && n_wr[15][4]) begin
+      // /SYNC: in External Sync and async both edges are ext/status
+      // transitions, none with the crystal oscillator.
+      if ((is_ext_sync(n_wr[4][5:2]) || n_wr[4][3:2] != 2'b00) && !n_wr[11][7] &&
+          n_sync_pin != sync_in && n_wr[15][4]) begin
         n_sync_pin = sync_in;
         `SCC_EXT_RAISE
       end

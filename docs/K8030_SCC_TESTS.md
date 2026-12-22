@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (194 files from 117 tests); make fragment
+`vectors/k8030_scc/*.vec` (195 files from 118 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -136,10 +136,15 @@ vector, except the controls named, fails on the RTL before its change.
   Expectations edited by script to TM PDF p.94 (printed 7-19): in
   TestSyncRxExternal two RR0 reads of B (54 to 44 with /SYNC High, 44 to
   54 with it Low) and the final B_HuntLatch (0 to 1).
+* /SYNC input in async (row 30): TestPins_SyncInputAsync. Expectations
+  edited by script to TM PDF p.42 and p.94 (printed 4-7, 7-19): the final
+  A_HuntLatch of ten async vectors whose latch closes with /SYNC High,
+  1 to 0; in TestSyncRxExternal, whose /SYNC A falls at the first record
+  while A is still async, the final A_ExtIP and A_ExtLatchClosed, 0 to 1.
 
 ## What is covered
 
-194 files from 117 tests, all PASS. 141 are pure pin vectors (`F POKES
+195 files from 118 tests, all PASS. 142 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -148,7 +153,7 @@ alone is 40, one per phase offset).
 | bus interface | TestTickPinsCSGatesBus, TestTickPinsReadRR0, TestTickPinsDirectWrite, TestTickPinsOneAccessPerAS, TestTickPinsRWAndCS1AtDSFall, TestPins_ReadFloatsAtDSRise, TestPins_CSGatesBothHalves, TestPins_AddressLatchedAtASRise, TestPins_ShiftRightAddressing, TestPins_StrayDSIgnored, TestPins_ReadRegisterImages |
 | resets | TestPins_HardwareResetViaASDS, TestPins_BriefASDSOverlapIsNotReset, TestPins_WR9Resets, TestPins_WR9HardwareResetKeepsShiftRight |
 | interrupts and acknowledge | TestTickPinsINTOnRxAvailable, TestTickPinsINTACKVector, TestTickPinsIEIBlocksINTACK, TestINTACKVectorFloatsAtDSRise, TestG81_12_IEOIntackAndDLC, TestW2_19_NVFloatsADDuringINTACK (2), TestTickPinsRXInterruptUnderALConfig, TestPins_TxInterrupt, TestPins_RxInterruptINTACKAndIUS, TestPins_RxIntFirstCharOneShot, TestPins_RR3RxIPFollowsInterrupt (2), TestPins_AckTakesOnlyASLatchedRequest, TestPins_IEILowHoldsINT, TestPins_RR2BStatusAfterNVAck, TestPins_RR2BPollingMIEOff |
-| ext/status, modem | TestPins_ExtStatusDCD, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold |
+| ext/status, modem | TestPins_ExtStatusDCD, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold, TestPins_SyncInputAsync |
 | Local Loopback, Auto Echo | TestPins_LocalLoopbackAsync, TestPins_LocalLoopbackCTSInterrupt, TestPins_AutoEchoAsync, TestPins_AutoEchoDCDGates, TestPins_LoopbackAndEchoBoth |
 | BRG and clock mux | TestPins_ZeroCount, TestPins_ZeroCountIEOff, TestPins_BRGTimeConstant (2), TestPins_BRGTimeConstantAtReload, TestPins_BRGChannelResetKeepsCount, TestPins_BRGHardwareResetLoadClock, TestPins_BRGRestartResumesCount, TestPins_BRGStartUp, TestPins_TRxCOutBRG, TestG81_8_BRGSourceRTxC, TestG81_8_ClockMuxRouting (2) |
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
@@ -243,12 +248,14 @@ source is silent; the reading taken is stated.
 | 27 | Send Abort outside SDLC | TM PDF p.78 (printed 7-3) WR0: "This command always empties the transmit buffer and sets Tx Underrun/EOM bit in Read Register 0"; TM PDF p.94 (printed 7-19) RR0 D6: in async "the Send Abort command can be used to set the bit to one and at the same time cause an External/Status interrupt"; UM010901 PDF p.51 (printed 2-32) 2.4.9.2 | SPEC (TxD and Tx IP: INFERRED) | every mode: TBE sets, D6 sets with ext/status (WR15 D6) on its 0-to-1. Only SDLC sends the 1s; elsewhere TxD and a character already in the shift register are untouched. Emptying the buffer raises no Tx IP, as in SDLC before. The vector keeps a character in the buffer with the transmitter disabled (row 26). TestPins_SendAbortAsync |
 | 28 | Zero Count (RR0 D1, WR15 D1) | TM PDF p.42 (printed 4-7): "set when the counter ... reaches a count of 0 and is reset when the counter is reloaded"; UM010901 PDF p.311 (printed 7-6) Q&A: active "approximately two PCLK time periods"; against: TM PDF p.69 (printed 6-4): "for the clock cycle with a zero count, the zero count signal goes active"; same page: "While the baud rate generator is disabled the state of the zero count signal is held. This signal is forced active by a hardware reset"; TM PDF p.95 (printed 7-20) RR0 D1; TM PDF p.93 (printed 7-18) WR15 D1; UM010901 PDF p.51 (printed 2-32) 2.4.9.4: "While the Zero count IE bit in WR15 is reset, this bit is forced to 0" | INFERRED (the window) | Zero Count is set from the BRG clock that brings the count to 0 until the clock that reloads it: two BRG clocks here (with a time constant of 0, the clock after each load). Held while the BRG is off, set by a hardware reset. RR0 D1 reads it gated by WR15 D1, never latched; its setting with WR15 D1 closes the ext/status latches. Not built: the interrupt after Reset Ext/Status for a Zero Count that came while another was pending. TestPins_ZeroCount, TestPins_ZeroCountIEOff; TestPins_ReadRegisterImages expectations edited |
 | 29 | RR0 D4 in External Sync | TM PDF p.94 (printed 7-19) RR0 D4: "A High on the SYNC pin holds the Sync/Hunt bit in the reset condition"; UM010901 PDF p.129 (printed 5-22) the same | SPEC | D4 reads 1 while /SYNC is Low, 0 while High; both edges close the ext/status latch with WR15 D4. TestSyncRxExternal edited |
+| 30 | /SYNC input in async | TM PDF p.94 (printed 7-19) RR0 D4: "In Asynchronous mode, the operation of this bit is identical to that of the CTS status bit, except that this bit reports the state of the SYNC pin"; TM PDF p.42 (printed 4-7): "latching on both input transitions. The same is true of External Sync mode. However, if the crystal oscillator is enabled while in Asynchronous mode this bit will be forced to 0 and the latches will not be closed. Selecting the crystal option in External Sync mode is illegal, but the result will be the same"; TM PDF p.14 (printed 1-5); UM010901 PDF p.129 (printed 5-22) | SPEC (External Sync with the crystal, sampler restart: INFERRED) | D4 reads 1 while /SYNC is Low; both edges close the ext/status latch with WR15 D4, which holds the value (a one-PCLK pulse is kept). WR11 D7 forces D4 to 0 and closes nothing, in External Sync too (p.4-7 over p.7-19's "had no effect"). A channel or hardware reset restarts the /SYNC sampler, so no edge is seen. Known limits: the odd-transition re-close is not built; a /SYNC and a /CTS edge in the same PCLK close the latch on the new /SYNC and the old /CTS, and the /CTS change is never reported. TestPins_SyncInputAsync; TestSyncRxExternal and ten async vectors edited |
 
 ## Known gaps
 
-* Rows 1, 5, 15, 16 OPEN; rows 20 and 23 INFERRED.
+* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30 INFERRED in whole or part.
 * Not built: SDLC Loop in FM, the sync-mode loop (WR10 D1 outside SDLC),
-  /SYNC as an output in SDLC and as an input in async, parity in SDLC,
+  /SYNC as an output in SDLC, parity in SDLC, the re-close after an odd
+  number of /DCD, /CTS or /SYNC transitions,
   the DTR/REQ request and the /W//REQ pins.
 * Local Loopback and Auto Echo are vectored in async x16 only: no sync,
   SDLC or x1 coded case, no Send Break in either mode, no /DCD toggle.
