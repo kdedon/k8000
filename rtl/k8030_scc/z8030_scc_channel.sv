@@ -76,6 +76,7 @@ module z8030_scc_channel (
   logic [15:0] baud_counter;         // BRG down counter
   logic        brg_out;              // BRG output flip-flop
   logic        brg_reload;           // zero count reached: the next BRG clock loads the counter
+  logic        brg_zc;               // Zero Count: from the count reaching 0 to the reload
   logic        brg_sync;             // the enable has been taken by a BRG clock: later clocks count
   rx_state_e   rx_state;
   logic [7:0]  rx_shift;
@@ -165,12 +166,14 @@ module z8030_scc_channel (
   assign cts_rr0 = ext_latch_closed ? cts_latch      : cts_sync1;
   assign brk_rr0 = ext_latch_closed ? break_latch    : rx_break;
   assign unr_rr0 = ext_latch_closed ? underrun_latch : tx_underrun_eom;
-  logic hunt_rr0;
+  logic hunt_rr0, zc_rr0;
+  // Zero Count is never latched, and 0 with WR15 D1 clear.
+  assign zc_rr0 = brg_zc & wr[15][1];
   assign hunt_rr0 = (ext_latch_closed ? hunt_latch : (ext_sync ? sync_pin : sd_hunt)) & sync_mode;
 
   always_comb begin
     case (rd_reg)
-      4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty, 1'b0, rx_avail};
+      4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty, zc_rr0, rx_avail};
       4'd1:    rd_data = {rx_vis_err, sdlc ? sd_residue : 3'b011, tx_all_sent | sync_mode};
       4'd8:    rd_data = rx_avail ? rx_fifo_data[0] : 8'h00;
       4'd10:   rd_data = {dp_miss1, dp_miss2, 1'b0, lp_send, 2'd0, lp_on, 1'b0};
@@ -211,7 +214,7 @@ module z8030_scc_channel (
   logic [6:0]  n_tx_sub_count;
   logic [1:0]  n_tx_stop_bit;
   logic [15:0] n_baud_counter;
-  logic        n_brg_out, n_brg_reload, n_brg_sync, n_tx_break;
+  logic        n_brg_out, n_brg_reload, n_brg_sync, n_tx_break, n_brg_zc;
   logic        n_ext_ip, n_ext_latch_closed;
   logic        n_dcd_latch, n_cts_latch, n_break_latch, n_underrun_latch;
   logic        n_dcd_sync, n_cts_sync, n_trxc_out_lvl, n_rts_hold;
@@ -362,7 +365,7 @@ module z8030_scc_channel (
     n_tx_underrun_eom = tx_underrun_eom; n_tx_ip = tx_ip; n_txd = txd_q;
     n_tx_state = tx_state; n_tx_bit_count = tx_bit_count;
     n_tx_sub_count = tx_sub_count; n_tx_stop_bit = tx_stop_bit;
-    n_baud_counter = baud_counter; n_brg_out = brg_out; n_brg_reload = brg_reload;
+    n_baud_counter = baud_counter; n_brg_out = brg_out; n_brg_reload = brg_reload; n_brg_zc = brg_zc;
     n_brg_sync = brg_sync; n_tx_break = tx_break;
     n_ext_ip = ext_ip; n_ext_latch_closed = ext_latch_closed;
     n_dcd_latch = dcd_latch; n_cts_latch = cts_latch;
@@ -414,7 +417,7 @@ module z8030_scc_channel (
       // A channel reset leaves the BRG running; a hardware reset stops it
       // and leaves the time constant to load on its first count.
       if (reset_hw) begin
-        n_baud_counter = '0; n_brg_out = 1'b1; n_brg_reload = 1'b1; n_brg_sync = 1'b0;
+        n_baud_counter = '0; n_brg_out = 1'b1; n_brg_reload = 1'b1; n_brg_sync = 1'b0; n_brg_zc = 1'b1;
       end
       n_trxc_out_lvl = 1'b0; n_tx_break = 1'b0;
       n_txd = 1'b1; n_tx_state = TX_IDLE; n_tx_shift = 8'h00; n_tx_bit_count = 4'd0;
@@ -573,12 +576,22 @@ module z8030_scc_channel (
         n_brg_sync = 1'b1;
         if (brg_sync) begin
           if (brg_reload) begin
-            n_baud_counter = {n_wr[13], n_wr[12]}; n_brg_reload = 1'b0;
+            n_baud_counter = {n_wr[13], n_wr[12]}; n_brg_reload = 1'b0; n_brg_zc = 1'b0;
           end else if (baud_counter == 16'd0) begin
             n_brg_out = ~brg_out; n_brg_reload = 1'b1;
             brg_edge = ~brg_out; brg_fall = brg_out;
+            // After a load of 0, Zero Count sets here.
+            if (!brg_zc) begin
+              n_brg_zc = 1'b1;
+              if (n_wr[15][1]) `SCC_EXT_RAISE
+            end
           end else begin
             n_baud_counter = baud_counter - 16'd1;
+            // Zero Count sets as the count reaches 0.
+            if (baud_counter == 16'd1) begin
+              n_brg_zc = 1'b1;
+              if (n_wr[15][1]) `SCC_EXT_RAISE
+            end
           end
         end
       end
@@ -1192,7 +1205,7 @@ module z8030_scc_channel (
     tx_underrun_eom <= n_tx_underrun_eom; tx_ip <= n_tx_ip; txd_q <= n_txd;
     tx_state <= n_tx_state; tx_bit_count <= n_tx_bit_count;
     tx_sub_count <= n_tx_sub_count; tx_stop_bit <= n_tx_stop_bit;
-    baud_counter <= n_baud_counter; brg_out <= n_brg_out; brg_reload <= n_brg_reload;
+    baud_counter <= n_baud_counter; brg_out <= n_brg_out; brg_reload <= n_brg_reload; brg_zc <= n_brg_zc;
     brg_sync <= n_brg_sync;
     tx_break <= n_tx_break;
     ext_ip <= n_ext_ip; ext_latch_closed <= n_ext_latch_closed;

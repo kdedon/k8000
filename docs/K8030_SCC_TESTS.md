@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (192 files from 115 tests); make fragment
+`vectors/k8030_scc/*.vec` (194 files from 117 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -125,10 +125,14 @@ vector, except the controls named, fails on the RTL before its change.
   A_TxUnderrunEOM and A_UnderrunLatch (0 to 1); the final A_TxUnderrunEOM
   of TestSDLCLoopTxDisable (0 to 1).
 * Send Abort outside SDLC (row 27): TestPins_SendAbortAsync.
+* Zero Count (row 28): TestPins_ZeroCount; TestPins_ZeroCountIEOff is a
+  control. Expectations edited by script to TM PDF p.69 and p.95 (printed
+  6-4, 7-20): in TestPins_ReadRegisterImages the RR0 and RR4 reads of both
+  channels after WR15 = FF, 44 to 46.
 
 ## What is covered
 
-192 files from 115 tests, all PASS. 139 are pure pin vectors (`F POKES
+194 files from 117 tests, all PASS. 141 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -139,7 +143,7 @@ alone is 40, one per phase offset).
 | interrupts and acknowledge | TestTickPinsINTOnRxAvailable, TestTickPinsINTACKVector, TestTickPinsIEIBlocksINTACK, TestINTACKVectorFloatsAtDSRise, TestG81_12_IEOIntackAndDLC, TestW2_19_NVFloatsADDuringINTACK (2), TestTickPinsRXInterruptUnderALConfig, TestPins_TxInterrupt, TestPins_RxInterruptINTACKAndIUS, TestPins_RxIntFirstCharOneShot, TestPins_RR3RxIPFollowsInterrupt (2), TestPins_AckTakesOnlyASLatchedRequest, TestPins_IEILowHoldsINT, TestPins_RR2BStatusAfterNVAck, TestPins_RR2BPollingMIEOff |
 | ext/status, modem | TestPins_ExtStatusDCD, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold |
 | Local Loopback, Auto Echo | TestPins_LocalLoopbackAsync, TestPins_LocalLoopbackCTSInterrupt, TestPins_AutoEchoAsync, TestPins_AutoEchoDCDGates, TestPins_LoopbackAndEchoBoth |
-| BRG and clock mux | TestPins_BRGTimeConstant (2), TestPins_BRGTimeConstantAtReload, TestPins_BRGChannelResetKeepsCount, TestPins_BRGHardwareResetLoadClock, TestPins_BRGRestartResumesCount, TestPins_BRGStartUp, TestPins_TRxCOutBRG, TestG81_8_BRGSourceRTxC, TestG81_8_ClockMuxRouting (2) |
+| BRG and clock mux | TestPins_ZeroCount, TestPins_ZeroCountIEOff, TestPins_BRGTimeConstant (2), TestPins_BRGTimeConstantAtReload, TestPins_BRGChannelResetKeepsCount, TestPins_BRGHardwareResetLoadClock, TestPins_BRGRestartResumesCount, TestPins_BRGStartUp, TestPins_TRxCOutBRG, TestG81_8_BRGSourceRTxC, TestG81_8_ClockMuxRouting (2) |
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3) |
 | async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx |
@@ -230,13 +234,14 @@ source is silent; the reading taken is stated.
 | 25 | Reset Tx Underrun/EOM with the transmitter disabled | TM PDF p.77 (printed 7-2) WR0 D7:D6: "If the transmitter is disabled, this command will not reset the latch"; same in UM010901 PDF p.110 (printed 5-3) | SPEC | the command acts only with WR5 D3 set. The sentence after it (an ext/status interrupt with D6 reset while disabled) is not built. /CTS under Auto Enables is not taken as disabling (INFERRED). TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable |
 | 26 | Tx Underrun/EOM when the transmitter is disabled | TM PDF p.94 (printed 7-19) RR0 D6: "set by a channel or hardware reset and when the transmitter is disabled", "Only the 0-to-1 transition of this bit causes an interrupt"; TM PDF p.77 (printed 7-2), row 25 | INFERRED (held, and when it sets) | D6 is held set while WR5 D3 is clear: the WR5 write that clears D3 sets it, raising ext/status with WR15 D6 if it was 0, and row 25 keeps it set. TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet; TestSDLCTxDisableInData and TestSDLCLoopTxDisable expectations edited |
 | 27 | Send Abort outside SDLC | TM PDF p.78 (printed 7-3) WR0: "This command always empties the transmit buffer and sets Tx Underrun/EOM bit in Read Register 0"; TM PDF p.94 (printed 7-19) RR0 D6: in async "the Send Abort command can be used to set the bit to one and at the same time cause an External/Status interrupt"; UM010901 PDF p.51 (printed 2-32) 2.4.9.2 | SPEC (TxD and Tx IP: INFERRED) | every mode: TBE sets, D6 sets with ext/status (WR15 D6) on its 0-to-1. Only SDLC sends the 1s; elsewhere TxD and a character already in the shift register are untouched. Emptying the buffer raises no Tx IP, as in SDLC before. The vector keeps a character in the buffer with the transmitter disabled (row 26). TestPins_SendAbortAsync |
+| 28 | Zero Count (RR0 D1, WR15 D1) | TM PDF p.42 (printed 4-7): "set when the counter ... reaches a count of 0 and is reset when the counter is reloaded"; UM010901 PDF p.311 (printed 7-6) Q&A: active "approximately two PCLK time periods"; against: TM PDF p.69 (printed 6-4): "for the clock cycle with a zero count, the zero count signal goes active"; same page: "While the baud rate generator is disabled the state of the zero count signal is held. This signal is forced active by a hardware reset"; TM PDF p.95 (printed 7-20) RR0 D1; TM PDF p.93 (printed 7-18) WR15 D1; UM010901 PDF p.51 (printed 2-32) 2.4.9.4: "While the Zero count IE bit in WR15 is reset, this bit is forced to 0" | INFERRED (the window) | Zero Count is set from the BRG clock that brings the count to 0 until the clock that reloads it: two BRG clocks here (with a time constant of 0, the clock after each load). Held while the BRG is off, set by a hardware reset. RR0 D1 reads it gated by WR15 D1, never latched; its setting with WR15 D1 closes the ext/status latches. Not built: the interrupt after Reset Ext/Status for a Zero Count that came while another was pending. TestPins_ZeroCount, TestPins_ZeroCountIEOff; TestPins_ReadRegisterImages expectations edited |
 
 ## Known gaps
 
 * Rows 1, 5, 15, 16 OPEN; rows 20 and 23 INFERRED.
 * Not built: SDLC Loop in FM, the sync-mode loop (WR10 D1 outside SDLC),
   /SYNC as an output in SDLC and as an input in async, parity in SDLC,
-  Zero Count, the DTR/REQ request and the /W//REQ pins.
+  the DTR/REQ request and the /W//REQ pins.
 * Local Loopback and Auto Echo are vectored in async x16 only: no sync,
   SDLC or x1 coded case, no Send Break in either mode, no /DCD toggle.
 * Not audited against the sources: SDLC, byte sync and the DPLL (the
