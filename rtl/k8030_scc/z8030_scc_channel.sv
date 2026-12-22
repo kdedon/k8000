@@ -167,7 +167,6 @@ module z8030_scc_channel (
   assign bsync    = is_bsync(wr[4][5:2]);
   assign ext_sync = is_ext_sync(wr[4][5:2]);
   assign sync_drive_o = bsync && !ext_sync;
-  assign sync_low_o   = sd_sync_out;
 
   logic dcd_rr0, cts_rr0, brk_rr0, unr_rr0;
   // A closed latch holds only the bits whose WR15 enable is set.
@@ -1298,6 +1297,15 @@ module z8030_scc_channel (
       prev_trxc <= trxc_in;
     end
   end
+
+  // /SYNC reaches the pin four PCLKs after the receive clock edge that
+  // moves it (TdRXC(SY), 4 to 7 PCLKs).
+  logic [3:0] sync_dly;
+  always_ff @(posedge clk) begin
+    if (reset_ch)       sync_dly <= 4'd0;
+    else if (pclk_rise) sync_dly <= {sync_dly[2:0], sd_sync_out};
+  end
+  assign sync_low_o = sync_dly[3];
 
   // PCLK rises since the write that filled the transmit buffer, to 5.
   logic [2:0] wr8_age;
