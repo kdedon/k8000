@@ -28,6 +28,7 @@
 //     lp_conv lp_drain hunt_latch sync_pin
 //     dp_on dp_search dp_brg dp_fm dp_cnt dp_adj dp_seen dp_next dp_miss_n
 //     dp_miss1 dp_miss2 dp_clk dp_rx_in dp_rxo dp_txo tx_line tx_raw rx_prev
+//     tbe_hold
 
 #pragma once
 #include <cstdint>
@@ -149,7 +150,8 @@ struct SccAccess {
         FIELD(P "DPLL_TxO",            r->H##dp_txo) \
         FIELD(P "DPLL_TxLine",         r->H##tx_line) \
         FIELD(P "DPLL_TxRaw",          r->H##tx_raw) \
-        FIELD(P "DPLL_RxPrev",         r->H##rx_prev)
+        FIELD(P "DPLL_RxPrev",         r->H##rx_prev) \
+        FIELD(P "TBEHold",             r->H##tbe_hold)
         CHANNEL("A_", z8030_scc__DOT__u_cha__DOT__)
         CHANNEL("B_", z8030_scc__DOT__u_chb__DOT__)
 #undef CHANNEL

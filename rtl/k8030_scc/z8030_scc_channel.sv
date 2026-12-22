@@ -280,8 +280,8 @@ module z8030_scc_channel (
   logic        brg_edge, brg_lvl, tx_edge, tx_en, tx_par, tx_two_stop, tx_half_stop;
   logic        x1;
   logic [6:0]  cm_end, cm_half;       // sub count bits that mark a full or half bit
-  logic [3:0]  tx_bits;
-  logic [7:0]  tx_mask;
+  logic [3:0]  tx_bits, tx_sh_bits;  // bits of the TBR's and of the TSR's character
+  logic [7:0]  tx_mask, tx_sh_mask;
   logic        tx_pbit;              // parity of the buffered character (sync modes)
   logic [2:0]  cmd;
   logic        auto_en, dcd_off;
@@ -326,6 +326,19 @@ module z8030_scc_channel (
   logic        s_adj;
   logic        d_step, ext_mid, dcd_mid, cts_mid, sync_edge, dc_edge;
   logic        rx_dec;
+
+  // Five or less (TM Table 7-3): 1111000D sends one bit, 111000DD two,
+  // 11000DDD three, 1000DDDD four, 000DDDDD five; five less the leading
+  // 1s of D7:D4.
+  function automatic logic [2:0] five_len(input logic [7:4] d);
+    casez (d)
+      4'b1111: five_len = 3'd1;
+      4'b1110: five_len = 3'd2;
+      4'b110?: five_len = 3'd3;
+      4'b10??: five_len = 3'd4;
+      default: five_len = 3'd5;
+    endcase
+  endfunction
 
   // One bit into a bit-reversed CRC register: CRC-CCITT, or CRC-16 with WR5 D2.
   function automatic logic [15:0] crc_step(input logic [15:0] c, input logic b, input logic crc16);
@@ -438,7 +451,7 @@ module z8030_scc_channel (
     tx_two_stop = 1'b0; tx_half_stop = 1'b0;
     brg_edge = 1'b0; brg_lvl = 1'b0; tx_edge = 1'b0; tx_en = 1'b0; tx_par = 1'b0;
     x1 = 1'b1; cm_end = 7'h7F; cm_half = 7'h7F;
-    tx_bits = 4'd8; tx_mask = 8'hFF; auto_en = 1'b0; dcd_off = 1'b0;
+    tx_bits = 4'd8; tx_mask = 8'hFF; tx_sh_bits = 4'd8; tx_sh_mask = 8'hFF; auto_en = 1'b0; dcd_off = 1'b0;
     cmd = wr_data[5:3];
 
     if (reset_ch) begin
@@ -717,13 +730,16 @@ module z8030_scc_channel (
         2'd2:    begin cm_end = 7'h60; cm_half = 7'h70; rx_mid = 7'd16; end
         default: begin cm_end = 7'h40; cm_half = 7'h60; rx_mid = 7'd32; end
       endcase
+      // Five or less takes its count from the character: the buffer's
+      // as it loads, or the shift register's in async.
       case (n_wr[5][6:5])
-        2'd0:    tx_bits = 4'd5;
-        2'd1:    tx_bits = 4'd7;
-        2'd2:    tx_bits = 4'd6;
-        default: tx_bits = 4'd8;
+        2'd0:    begin tx_bits = {1'b0, five_len(n_tx_buf[7:4])}; tx_sh_bits = {1'b0, five_len(tx_shift[7:4])}; end
+        2'd1:    begin tx_bits = 4'd7; tx_sh_bits = 4'd7; end
+        2'd2:    begin tx_bits = 4'd6; tx_sh_bits = 4'd6; end
+        default: begin tx_bits = 4'd8; tx_sh_bits = 4'd8; end
       endcase
-      tx_mask = 8'hFF >> (4'd8 - tx_bits);
+      tx_mask    = 8'hFF >> (4'd8 - tx_bits);
+      tx_sh_mask = 8'hFF >> (4'd8 - tx_sh_bits);
       tx_pbit = ^(n_tx_buf & tx_mask) ^ ~n_wr[4][1];
 
       // 1.5 stop bits end on a half bit; x1 has no half bit and sends 1.
@@ -888,7 +904,7 @@ module z8030_scc_channel (
               if (|(n_tx_sub_count & cm_end)) begin
                 n_tx_sub_count = 7'd0;
                 n_tx_bit_count = n_tx_bit_count + 4'd1;
-                if (n_tx_bit_count == tx_bits) begin
+                if (n_tx_bit_count == tx_sh_bits) begin
                   n_tx_state = n_wr[4][0] ? TX_PARITY : TX_STOP;
                   if (!n_wr[4][0]) n_tx_stop_bit = 2'd0;
                 end
@@ -929,7 +945,7 @@ module z8030_scc_channel (
           endcase
         end
 
-        tx_par  = ^(n_tx_shift & tx_mask) ^ ~n_wr[4][1];
+        tx_par  = ^(tx_shift & tx_sh_mask) ^ ~n_wr[4][1];
         case (n_tx_state)
           TX_START:  n_txd = 1'b0;
           TX_DATA:   n_txd = n_tx_shift[n_tx_bit_count[2:0]];
