@@ -470,9 +470,12 @@ module z8030_scc_channel (
               n_dcd_latch = n_dcd_sync; n_cts_latch = n_cts_sync;
               n_break_latch = brk_now; n_underrun_latch = n_tx_underrun_eom; n_hunt_latch = `SCC_HUNT;
             end
-            // Send Abort: eight 1s at once, the buffer cleared, EOM set.
-            3'd3: if (sdlc) begin
-              n_sd_tx_sr = 16'h00FF; n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0; n_sd_tx_ones = 3'd0;
+            // Send Abort: the buffer cleared, EOM set in any mode; in SDLC
+            // eight 1s at once.
+            3'd3: begin
+              if (sdlc) begin
+                n_sd_tx_sr = 16'h00FF; n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0; n_sd_tx_ones = 3'd0;
+              end
               n_tx_buf_empty = 1'b1;
               if (!n_tx_underrun_eom) begin
                 n_tx_underrun_eom = 1'b1;
