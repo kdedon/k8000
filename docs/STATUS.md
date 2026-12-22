@@ -27,7 +27,7 @@
 | MMU timing | `make test-mmu-timing` | 22 of 22 |
 | MMU DMA cycles and DMASYNC hand-back | `make test-mmu-dmasync` | 749 of 749 at master:CLK 1, 2, 3, 5, 8 |
 | CPU and MMU on one CLK | `make test-cpu-mmu-clk` | PASS at master:CLK 2:1, 3:1, 4:1, 5:1, 7:1 and 2,3,2,4 (50 PA checks each, plus PA checks in every /AS-Low master clock), and 1:1 with both CLK pulses every master clock (100); DMASYNC = /BUSACK with two bus grants, /BUSREQ held one and then four CLK rises after /BUSACK falls, the first cycle after each classed CPU |
-| CIO vectors | `make test-cio` | 192 of 192 (53 partial, 54 hand-written) |
+| CIO vectors | `make test-cio` | 197 of 197 (53 partial, 59 hand-written) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |
 | CIO daisy-chain acknowledge | `make test-cio-iack` | 10 of 10 |
 | SCC vectors | `make test-scc` | 186 of 186 |
@@ -142,8 +142,8 @@ utilization in those files, boundary flops included.
   clocks).
 - CIO: 53 vectors are `X partial`; hand-written pin vectors cover what
   they stop short of.
-  Bidirectional ports: direction changes with data pending are not
-  built. Port Link Control (MCCR D3) is not built. The OR-PEV vector freeze (until IP or until IUS clears) is open:
+  Bidirectional ports: /WAIT holds reads and writes alike, whatever its
+  type. Port Link Control (MCCR D3) is not built. The OR-PEV vector freeze (until IP or until IUS clears) is open:
   the data book and the Technical Manual disagree.
 - FPU: 1 vector skipped (`X unsupported`, a poke of internal state).
 - The FPU acknowledge sets IUS at the /DS rise; the CIO and SCC act at the
@@ -159,5 +159,5 @@ utilization in those files, boundary flops included.
 | CPU cycle counts | 45 + 38 segmented | Z8002 35 `exact`, 10 `approx`; Z8001 35 `exact`, 3 `approx` |
 | MMU | 90 | |
 | FPU | 1382 pin + 20 Data Processor + 474 system + decode digests | 1 `X unsupported`; dp 15 MB, queue sweeps 18 MB |
-| CIO | 192 | 53 `X partial`; 54 hand-written |
+| CIO | 197 | 53 `X partial`; 59 hand-written |
 | SCC | 186 | 133 pure pin-seam (`F POKES 0`) |

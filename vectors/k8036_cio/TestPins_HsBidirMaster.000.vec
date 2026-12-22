@@ -1,0 +1,92 @@
+K8000VEC 1 cio
+test TestPins_HsBidirMaster 0
+# hand-written
+# TM 2-6 Table 2-4 (PDF 17): PTS 11 bidirectional port, interlocked or strobed handshake
+# TM 3-4 Table 3-1 (PDF 32) / DB p.679 Table 1: bidirectional Port A or B: PC3 RFD or /DAV,
+#   PC2 /ACKIN, PC1 REQUEST//WAIT or bit I/O, PC0 IN//OUT
+# TM 3-18 (PDF 46): PC0 programmed as an input bit makes the port a slave; the direction is
+#   set by the IN/OUT line (High = input, TM 3-21); input and output registers independent
+# TM 3-19 (PDF 47): reading the data register gives the Input Data register; writing fills
+#   the Output register, regardless of the direction
+# TM 3-19 3.4.4.1: in bidirectional input IP is cleared only by command; the Input register
+#   stays full until it is read and IP is cleared (in any order). DB p.679: IP cleared by command
+# TM 3-20 (PDF 48) 3.4.4.3: in bidirectional output IP is cleared only by command; the Output
+#   register stays empty until it is written and IP is cleared (in any order)
+# DB p.679: handshake data lines have no 1's catchers and follow the port direction
+# The handshake steps at each /AS rise (ledger row 10, this design's step rule); a held
+#   access completes at the first step after IP clears (INFERRED)
+# TM 3-18 (PDF 46): PC0 programmed as an output bit makes the port a master: the CPU sets the
+#   direction and IN/OUT is a status line. DB p.678: Port C reads return the pin. INFERRED: the
+#   direction is the PC0 pin as read, as for a slave
+# TM 3-19 3.4.4.2: input to output waits for the input IP, RFD//DAV forced High, then IP for the
+#   empty Output register
+# PC0 an output driven High (input); the pin shows what the CIO drives
+# exit reset; configure, then enable (DB p.684)
+T 27 00 00 00 0 0F 00 00 00 00 00 0 0
+T 47 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 0C 00 00 5 0F 00 00 00 00 00 0 0
+T 47 0E 00 00 5 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 1E 00 00 5 0F 00 00 00 00 00 0 0
+T 47 01 00 00 5 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 40 00 00 5 0F 00 00 00 00 00 0 0
+T 47 C0 00 00 5 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 42 00 00 5 0F 00 00 00 00 00 0 0
+T 47 00 00 00 5 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 02 00 00 5 0F 00 00 00 00 00 0 0
+T 47 14 00 00 5 0F 00 00 00 00 00 1 1
+T 6B 00 00 00 5 0F 00 00 00 00 00 1 1
+# the handshake lines come up at the first step after the enable
+T 27 00 00 00 5 0F 00 00 00 00 00 1 1
+T 47 80 00 00 5 0F 00 00 00 00 00 9 9
+T 6B 00 00 00 5 0F 00 00 00 00 00 9 9
+T 27 10 00 00 5 0F 00 00 00 00 00 9 9
+T 47 C0 00 00 5 0F 00 00 00 00 00 9 9
+T 6B 00 00 00 5 0F 00 00 00 00 00 9 9
+T 2B 00 00 00 5 0F 00 00 00 00 00 9 9
+T 6B 00 00 00 5 0F 00 00 00 00 00 9 9
+T 6B 00 44 00 1 0F 00 00 00 00 00 9 9
+T 2B 00 44 00 1 0F 00 00 00 00 00 9 9
+T 6B 00 44 00 1 07 00 00 00 00 00 1 9
+T 6B 00 00 00 5 07 00 00 00 00 00 1 9
+T 2B 00 00 00 5 07 00 00 00 00 00 1 9
+T 6B 00 00 00 5 07 00 00 00 00 00 9 9
+# the CPU drives IN/OUT Low: held while IP is set
+T 27 1E 00 00 5 07 00 00 00 00 00 9 9
+T 47 00 00 00 5 07 00 00 00 00 00 8 9
+T 6B 00 00 00 5 07 00 00 00 00 00 8 9
+T 6B 00 00 00 4 07 00 00 00 00 00 8 9
+T 2B 00 00 00 4 07 00 00 00 00 00 8 9
+T 6B 00 00 00 4 07 00 00 00 00 00 8 9
+T 37 1A 00 00 4 07 00 00 00 00 00 8 9
+T 57 00 00 00 4 17 44 00 00 00 00 8 9
+T 6B 00 00 00 4 07 00 00 00 00 00 8 9
+T 27 10 00 00 4 07 00 00 00 00 00 8 9
+T 47 A0 00 00 4 07 00 00 00 00 00 8 9
+T 6B 00 00 00 4 07 00 00 00 00 00 8 9
+T 2B 00 00 00 4 07 00 00 00 00 00 8 9
+T 6B 00 00 00 4 07 00 44 FF 00 00 8 9
+T 27 1A 00 00 4 07 00 44 FF 00 00 8 9
+T 47 77 00 00 4 07 00 44 FF 00 00 8 9
+T 6B 00 00 00 4 07 00 44 FF 00 00 8 9
+T 27 10 00 00 4 07 00 44 FF 00 00 8 9
+T 47 A0 00 00 4 07 00 44 FF 00 00 8 9
+T 6B 00 00 00 4 07 00 44 FF 00 00 8 9
+T 2B 00 00 00 4 07 00 44 FF 00 00 8 9
+T 6B 00 00 00 4 07 00 77 FF 00 00 0 9
+T 6B 00 00 00 0 07 00 77 FF 00 00 0 9
+T 2B 00 00 00 0 07 00 77 FF 00 00 0 9
+T 6B 00 00 00 0 07 00 77 FF 00 00 8 9
+T 6B 00 00 00 4 07 00 77 FF 00 00 8 9
+T 2B 00 00 00 4 07 00 77 FF 00 00 8 9
+T 6B 00 00 00 4 07 00 77 FF 00 00 8 9
+F TICKS 61
+F REAL 61
+F MIRRORED 0
+F COINCIDENT 0
+END

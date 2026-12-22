@@ -315,6 +315,7 @@ module z8036_cio (
     logic [4:0] dsk;                // PCLK falls left before /DAV
     logic       dout;               // bidirectional: running as an output port
     logic       rdn, wrn;           // bidirectional: Input read, Output written, until IP clears
+    logic       pip;                // bidirectional: input IP owed once IP clears
     logic       pmf, ip;
   } hs_t;
 
@@ -423,7 +424,7 @@ module z8036_cio (
         {s.pack, s.pnd, s.aw, lack} = 4'b1001;
       end
       // Disabled or not bidirectional: the port starts again as input.
-      if (!hs_on[p] || !bid) {s.dout, s.rdn, s.wrn} = 3'b000;
+      if (!hs_on[p] || !bid) {s.dout, s.rdn, s.wrn, s.pip} = 4'b0000;
       if ((as_rise || hs_wclk[p]) && !in_reset && hs_on[p] && regs[REG_MCCR][MCCR_PCE]) begin
         ack    = hs_pl[p] && isin ? !ct[2].out : in_c[ackb];
         ack    = s.pnd || ack != s.pack ? !s.pack : s.pack;
@@ -433,18 +434,27 @@ module z8036_cio (
         arise  = !s.pack && ack;
         s.pack = ack;
         // Bidirectional: an access held by IP completes once IP is clear,
-        // and the port runs in the direction IN/OUT asks for. Turning to
-        // output with the Output register empty sets IP.
+        // and the port runs in the direction IN/OUT asks for. It stays an
+        // input port while a byte is in the Buffer or IP is set; turning
+        // to output with the Output register empty sets IP. Turning to
+        // input drops the Buffer; a full Input register then sets IP once
+        // IP is clear.
         if (bid) begin
           if (s.rdn && !s.ip) {s.irf, s.rdn} = 2'b00;
           if (s.wrn && !s.ip) {s.ore, s.wrn} = 2'b00;
-          if (!s.dout && !io) begin
-            s.dout = 1'b1;
+          if (!s.dout && !io && !s.bf && !s.ip) begin
+            // /DAV starts High; an interlock wait for the ACKIN rise stays.
+            {s.dout, s.rd, s.dac} = 3'b110;
             if (s.ore && !md[3]) s.ip = 1'b1;
           end else if (s.dout && io) begin
             s.dout = 1'b0;
             {s.obf, s.aw, s.rd} = 3'b001;
             s.dsk = 5'd0;
+            s.pip = s.irf;
+          end
+          if (s.pip && !s.ip) begin
+            s.pip = 1'b0;
+            if (s.irf && !md[3]) s.ip = 1'b1;
           end
           isin = !s.dout;
         end
@@ -500,7 +510,8 @@ module z8036_cio (
         end
         hs_ipset[p] = s.ip && !regs[REG_PACS + 6'(p)][CS_IP];
         hs_mask_nx[rdb]  = 1'b1;
-        hs_drive_nx[rdb] = s.rd;
+        // High while a bidirectional port waits to turn to output.
+        hs_drive_nx[rdb] = s.rd || (bid && !s.dout && !io);
         if (hs_tw[p] && isin) begin
           hs_mask_nx[0]  = 1'b1;
           hs_drive_nx[0] = s.dac;

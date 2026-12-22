@@ -3,8 +3,8 @@
 ## Scope
 
 RTL `rtl/k8036_cio/z8036_cio.sv`; replay harness `tb/k8036_cio/tb_cio.cpp`;
-vectors `vectors/k8036_cio/*.vec` (192 files from 180 tests, 53 partial,
-54 hand-written);
+vectors `vectors/k8036_cio/*.vec` (197 files from 185 tests, 53 partial,
+59 hand-written);
 make fragment `mk/k8036_cio.mk`.
 
 Ports: `ad_in as_n ds_n r_w cs0_n cs1 intack_n iei pclk_fall pa_in pb_in
@@ -129,10 +129,10 @@ Port C pin.
 
 ## What is covered
 
-192 files from 180 tests, all PASS; 533,583 records, 524,309 of them in
-TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 77 files are pin
-samples (the TestPins_* set, 54 of them hand-written); the other 115
-replay bus-level tests. 139 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
+197 files from 185 tests, all PASS; 533,895 records, 524,309 of them in
+TestG80_14_TCZeroIs65536 (the TC = 0, 65536-count wrap). 82 files are pin
+samples (the TestPins_* set, 59 of them hand-written); the other 115
+replay bus-level tests. 144 are complete; 53 are `X partial`, nearly all because the test changed port inputs or registers
 with no /AS edge to clock the /AS domain (pattern match, Port C inputs,
 handshake state, the /INT latch). The pin-driven TestPins_* vectors cover
 that domain at full length.
@@ -257,6 +257,10 @@ written for an RTL change fails on the RTL before it.
 | bidirectional Special REQUEST with IN//OUT Low: Input full | TestPins_HsBidirSpecialRequestLow | -- |
 | bidirectional strobed handshake, input and output | TestPins_HsBidirStrobed | -- |
 | a re-enabled bidirectional port starts as input (INFERRED) | TestPins_HsBidirReenable | -- |
+| bidirectional input to output: held while buffered or IP, RFD//DAV forced High, then IP | TestPins_HsBidirTurnToOutput | -- |
+| bidirectional output to input: drivers float, Buffer lost, input IP after the output IP | TestPins_HsBidirTurnToInput | -- |
+| bidirectional turn to output: /DAV starts High (single-buffered Input full; ACKIN Low) | TestPins_HsBidirTurnSingleBuffered, TestPins_HsBidirTurnAckinLow | -- |
+| bidirectional master: PC0 an output, the CPU turns the port | TestPins_HsBidirMaster | -- |
 | an output port reads IRF 0, a byte left from input mode included | TestPins_HsOutputIRFReadsZero | -- |
 
 TestPins_CTEnableClearInitializes fails on the RTL before a cleared
@@ -273,6 +277,10 @@ The change also corrected TestRegisterReadWrite: after PBMOD is written
 11 with PBE set, PB_oe reads 00, not FF, in records 17-21 (DB p.679: the
 direction register is ignored; TM 3-18/3-19: IN//OUT sets the direction;
 the port starts as input, INFERRED).
+TestPins_HsBidirTurnToOutput, TurnToInput, TurnSingleBuffered,
+TurnAckinLow and Master fail on the RTL before the turnaround rules
+(TM 3-19, 3-20): the port turned at once, with /DAV left at the RFD
+level.
 TestPins_HsOutputIRFReadsZero fails on the RTL before an output port
 read IRF 0 (TM 2-9): it read the stored flag.
 
@@ -348,10 +356,11 @@ driver from overlapping the strobes.
 | 23 | port enable clear, catchers | TM 2-5 (PBE): "holds all 1's catchers in a transparent condition", PAE and PCE the same; TM 6-2: "hold the 1's catchers in a reset condition" | SPEC: caught 1s cleared and none caught while the enable is 0 | TestPins_PortEnableClearCatchers |
 | 24 | PCE and the A/B handshakes | TM 2-5 (PCE): "while this bit is cleared to 0, the handshake logic for Ports A and B is forced into an idle state and the internal Acknowledge Input (ACKIN) signal is forced High"; TM 6-2 the same; TM 2-5 / DB p.684: a disabled Port C floats its lines | SPEC: no step, ACKIN High inside (an interlock wait ends as on a rise), Port C lines and /WAIT off, so a write to a full output port completes and replaces the Output register (DB p.684: "REQUEST and WAIT cannot be asserted"); INFERRED: the handshake keeps its bytes and state and resumes when PCE is set; an ACKIN pin Low then reads as a fall for interlocked and strobed ports, not for a pulsed one (C/T 3 sees no trigger edge); clearing PCE during a pulsed output's C/T 3 pulse also stops C/T 3, so the held handshake can stall. CONFLICT, for the bidirectional batch: the idle handshake still moves the Buffer up on a CPU read and can raise IP, and the deskew count keeps running, against TM 6-2 ("IPs cannot be set" before the enable) | TestPins_HsPCEIdle, TestPins_HsPCEClearHolds, TestPins_HsPCEAckRiseInput, TestPins_HsPCEAckRiseOutput, TestPins_HsPCEWaitInhibit, TestPins_HsPCEAckLowAtEnable |
 | 25 | bidirectional port, static direction | TM 3-18 to 3-21 (PDF 46-49): IN//OUT on PC0 sets the direction; read gives the Input register and write fills the Output register in either direction; IP cleared only by command, the registers held until accessed and IP clear "in any order"; Special REQUEST by IN//OUT; DB p.679 | SPEC; INFERRED: IN//OUT taken at the step through Port C polarity; the port starts as input, so IN//OUT Low at the first step sets IP for the empty Output register; the held access completes at the first step after IP clears; a write waits for any IP, a read while running as output acts at once; a disabled port starts again as input | TestPins_HsBidirInput, TestPins_HsBidirInputPattern, TestPins_HsBidirOutput, TestPins_HsBidirSpecialRequest, TestPins_HsBidirSpecialRequestLow, TestPins_HsBidirStrobed, TestPins_HsBidirReenable |
+| 26 | bidirectional direction changes, master mode | TM 3-19 3.4.4.2: input to output waits for the Buffer and input IPs, RFD//DAV forced High, then IP if the Output register is empty; TM 3-20 3.4.4.4: output to input floats the drivers and loses the Buffer byte; a full Input register interrupts once the output IP is cleared; TM 3-18: PC0 an output makes a master | SPEC; INFERRED: the wait is on any IP; the owed input IP is dropped if the Input register is read first; IMO blocks both automatic IPs; /DAV starts High and an interlock wait survives the turn; a master reads its direction from the PC0 pin | TestPins_HsBidirTurnToOutput, TestPins_HsBidirTurnToInput, TestPins_HsBidirTurnSingleBuffered, TestPins_HsBidirTurnAckinLow, TestPins_HsBidirMaster |
 
 ## Known gaps
 
-* Rows 7, 13, 15, 18 OPEN; rows 4, 20 (C/T vector), 21 (clock, EOE), 22 (count, error, Set IP), 24 (held state), 25 (step, start, held access) INFERRED; row 8's sub-count trigger residual.
+* Rows 7, 13, 15, 18 OPEN; rows 4, 20 (C/T vector), 21 (clock, EOE), 22 (count, error, Set IP), 24 (held state), 25 (step, start, held access), 26 (any IP holds the turn, master direction) INFERRED; row 8's sub-count trigger residual.
 * A port vector read in the sample of an /AS rise shows status one step older than the command/status register read in that sample.
 * 53 partial vectors are compared only up to their `X partial` line; the
   hand-written vectors check the behaviour they stop short of.

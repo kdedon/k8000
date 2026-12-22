@@ -1,0 +1,107 @@
+K8000VEC 1 cio
+test TestPins_HsBidirTurnToInput 0
+# hand-written
+# TM 2-6 Table 2-4 (PDF 17): PTS 11 bidirectional port, interlocked or strobed handshake
+# TM 3-4 Table 3-1 (PDF 32) / DB p.679 Table 1: bidirectional Port A or B: PC3 RFD or /DAV,
+#   PC2 /ACKIN, PC1 REQUEST//WAIT or bit I/O, PC0 IN//OUT
+# TM 3-18 (PDF 46): PC0 programmed as an input bit makes the port a slave; the direction is
+#   set by the IN/OUT line (High = input, TM 3-21); input and output registers independent
+# TM 3-19 (PDF 47): reading the data register gives the Input Data register; writing fills
+#   the Output register, regardless of the direction
+# TM 3-19 3.4.4.1: in bidirectional input IP is cleared only by command; the Input register
+#   stays full until it is read and IP is cleared (in any order). DB p.679: IP cleared by command
+# TM 3-20 (PDF 48) 3.4.4.3: in bidirectional output IP is cleared only by command; the Output
+#   register stays empty until it is written and IP is cleared (in any order)
+# DB p.679: handshake data lines have no 1's catchers and follow the port direction
+# The handshake steps at each /AS rise (ledger row 10, this design's step rule); a held
+#   access completes at the first step after IP clears (INFERRED)
+# TM 3-19 (PDF 47) 3.4.4.2 input to output: while input data is in the Buffer or input
+#   interrupts are pending the port stays an input port; RFD//DAV is forced High while the
+#   internal direction differs from IN/OUT; data lines stay input; once IPs are cleared it
+#   becomes an output port, and with the Output Data register empty IP is set automatically
+# TM 3-20 (PDF 48) 3.4.4.4 output to input: the drivers float and the Buffer is emptied, its
+#   byte lost; RFD//DAV is output High; if the Input Data register is full an interrupt is
+#   started as if by an input handshake, delayed until any output IP is cleared
+# TM 3-21 (PDF 49): Special REQUEST: IN/OUT High: Output register empty; Low: Input full
+# exit reset; configure, then enable (DB p.684)
+T 27 00 00 00 0 0F 00 00 00 00 00 0 0
+T 47 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 0C 00 00 5 0F 00 00 00 00 00 0 0
+T 47 0F 00 00 5 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 40 00 00 5 0F 00 00 00 00 00 0 0
+T 47 C0 00 00 5 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 42 00 00 5 0F 00 00 00 00 00 0 0
+T 47 00 00 00 5 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+T 27 02 00 00 5 0F 00 00 00 00 00 0 0
+T 47 14 00 00 5 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 5 0F 00 00 00 00 00 0 0
+# the handshake lines come up at the first step after the enable
+T 27 00 00 00 5 0F 00 00 00 00 00 0 0
+T 47 80 00 00 5 0F 00 00 00 00 00 8 8
+T 6B 00 00 00 5 0F 00 00 00 00 00 8 8
+T 27 10 00 00 5 0F 00 00 00 00 00 8 8
+T 47 C0 00 00 5 0F 00 00 00 00 00 8 8
+T 6B 00 00 00 5 0F 00 00 00 00 00 8 8
+T 2B 00 00 00 5 0F 00 00 00 00 00 8 8
+T 6B 00 00 00 5 0F 00 00 00 00 00 8 8
+# a byte is left in the Input register: IP cleared, never read
+T 6B 00 66 00 1 0F 00 00 00 00 00 8 8
+T 2B 00 66 00 1 0F 00 00 00 00 00 8 8
+T 6B 00 66 00 1 07 00 00 00 00 00 0 8
+T 6B 00 00 00 5 07 00 00 00 00 00 0 8
+T 2B 00 00 00 5 07 00 00 00 00 00 0 8
+T 6B 00 00 00 5 07 00 00 00 00 00 8 8
+T 27 10 00 00 5 07 00 00 00 00 00 8 8
+T 47 A0 00 00 5 07 00 00 00 00 00 8 8
+T 6B 00 00 00 5 07 00 00 00 00 00 8 8
+T 2B 00 00 00 5 07 00 00 00 00 00 8 8
+T 6B 00 00 00 5 0F 00 00 00 00 00 8 8
+# IN/OUT Low: an output port, IP for the empty Output register
+T 6B 00 00 00 4 0F 00 00 00 00 00 8 8
+T 2B 00 00 00 4 0F 00 00 00 00 00 8 8
+T 6B 00 00 00 4 07 00 66 FF 00 00 8 8
+T 27 1A 00 00 4 07 00 66 FF 00 00 8 8
+T 47 3C 00 00 4 07 00 66 FF 00 00 8 8
+T 6B 00 00 00 4 07 00 66 FF 00 00 8 8
+T 27 10 00 00 4 07 00 66 FF 00 00 8 8
+T 47 A0 00 00 4 07 00 66 FF 00 00 8 8
+T 6B 00 00 00 4 07 00 66 FF 00 00 8 8
+T 2B 00 00 00 4 07 00 66 FF 00 00 8 8
+T 6B 00 00 00 4 07 00 3C FF 00 00 0 8
+# IN/OUT High with /DAV Low: the drivers float, the Buffer byte is lost, RFD High
+T 6B 00 00 00 5 07 00 3C FF 00 00 0 8
+T 2B 00 00 00 5 07 00 3C FF 00 00 0 8
+T 6B 00 00 00 5 07 00 3C 00 00 00 8 8
+T 37 10 00 00 5 07 00 3C 00 00 00 8 8
+T 57 00 00 00 5 17 6C 3C 00 00 00 8 8
+T 6B 00 00 00 5 07 00 3C 00 00 00 8 8
+# clearing the output IP starts the input interrupt for the full Input register
+T 27 10 00 00 5 07 00 3C 00 00 00 8 8
+T 47 A0 00 00 5 07 00 3C 00 00 00 8 8
+T 6B 00 00 00 5 07 00 3C 00 00 00 8 8
+T 2B 00 00 00 5 07 00 3C 00 00 00 8 8
+T 6B 00 00 00 5 07 00 3C 00 00 00 8 8
+T 37 10 00 00 5 07 00 3C 00 00 00 8 8
+T 57 00 00 00 5 17 6C 3C 00 00 00 8 8
+T 6B 00 00 00 5 07 00 3C 00 00 00 8 8
+T 37 1A 00 00 5 07 00 3C 00 00 00 8 8
+T 57 00 00 00 5 17 66 3C 00 00 00 8 8
+T 6B 00 00 00 5 07 00 3C 00 00 00 8 8
+T 27 10 00 00 5 07 00 3C 00 00 00 8 8
+T 47 A0 00 00 5 07 00 3C 00 00 00 8 8
+T 6B 00 00 00 5 07 00 3C 00 00 00 8 8
+T 2B 00 00 00 5 07 00 3C 00 00 00 8 8
+T 6B 00 00 00 5 0F 00 3C 00 00 00 8 8
+T 37 10 00 00 5 0F 00 3C 00 00 00 8 8
+T 57 00 00 00 5 1F 48 3C 00 00 00 8 8
+T 6B 00 00 00 5 0F 00 3C 00 00 00 8 8
+F TICKS 71
+F REAL 71
+F MIRRORED 0
+F COINCIDENT 0
+END
