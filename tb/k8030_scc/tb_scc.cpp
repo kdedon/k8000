@@ -186,13 +186,13 @@ int main(int argc, char** argv) {
     auto dump = [&]() {};
 #endif
 
-    // Quiescent start: strobes negated, deselected,
-    // serial lines marking, PCLK low. The chip has no reset pin: /AS and /DS
+    // Quiescent start: strobes negated, deselected, serial lines marking,
+    // /SYNC High, PCLK low. The chip has no reset pin: /AS and /DS
     // Low together across PCLK rises (TwRES) reset it, then six idle PCLKs
     // leave the reset state. Two fabric clocks per PCLK level.
     In idle{}; idle.pclk = false; idle.as_n = idle.ds_n = idle.cs0_n = idle.intack_n = idle.iei = true;
     idle.r_w = true; idle.cs1 = false; idle.ad = 0;
-    for (int c = 0; c < 2; c++) { idle.rxd[c] = idle.cts_n[c] = idle.dcd_n[c] = true; }
+    for (int c = 0; c < 2; c++) { idle.rxd[c] = idle.cts_n[c] = idle.dcd_n[c] = idle.sync[c] = true; }
     auto initStep = [&](const In& i, bool rise) {
         top->clk = 0; top->eval(); dump();
         driveIn(top, i);

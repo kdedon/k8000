@@ -169,7 +169,7 @@ module z8030_scc_channel (
   logic hunt_rr0, zc_rr0;
   // Zero Count is never latched, and 0 with WR15 D1 clear.
   assign zc_rr0 = brg_zc & wr[15][1];
-  assign hunt_rr0 = (ext_latch_closed ? hunt_latch : (ext_sync ? sync_pin : sd_hunt)) & sync_mode;
+  assign hunt_rr0 = (ext_latch_closed ? hunt_latch : (ext_sync ? ~sync_pin : sd_hunt)) & sync_mode;
 
   always_comb begin
     case (rd_reg)
@@ -319,8 +319,8 @@ module z8030_scc_channel (
     endcase
   endfunction
 
-  // RR0 D4: the /SYNC pin in External Sync, else Hunt.
-`define SCC_HUNT (is_ext_sync(n_wr[4][5:2]) ? n_sync_pin : n_sd_hunt)
+  // RR0 D4: 1 while /SYNC is Low in External Sync, else Hunt.
+`define SCC_HUNT (is_ext_sync(n_wr[4][5:2]) ? ~n_sync_pin : n_sd_hunt)
 
   // The newest line bits against the receive sync, left-justified in WR7:WR6.
   function automatic logic sync_match(input logic [15:0] h, input logic [7:0] w7, input logic [7:0] w6,

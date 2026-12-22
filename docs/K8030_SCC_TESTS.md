@@ -129,6 +129,13 @@ vector, except the controls named, fails on the RTL before its change.
   control. Expectations edited by script to TM PDF p.69 and p.95 (printed
   6-4, 7-20): in TestPins_ReadRegisterImages the RR0 and RR4 reads of both
   channels after WR15 = FF, 44 to 46.
+* RR0 D4 polarity in External Sync (row 29), no new vector. Stimulus
+  changed by script: the bench idles /SYNC High (inactive) and every vector
+  holds it High, except TestSyncRxExternal, where /SYNC A stays Low and
+  /SYNC B is High until its fall; final SyncPin fields follow.
+  Expectations edited by script to TM PDF p.94 (printed 7-19): in
+  TestSyncRxExternal two RR0 reads of B (54 to 44 with /SYNC High, 44 to
+  54 with it Low) and the final B_HuntLatch (0 to 1).
 
 ## What is covered
 
@@ -235,6 +242,7 @@ source is silent; the reading taken is stated.
 | 26 | Tx Underrun/EOM when the transmitter is disabled | TM PDF p.94 (printed 7-19) RR0 D6: "set by a channel or hardware reset and when the transmitter is disabled", "Only the 0-to-1 transition of this bit causes an interrupt"; TM PDF p.77 (printed 7-2), row 25 | INFERRED (held, and when it sets) | D6 is held set while WR5 D3 is clear: the WR5 write that clears D3 sets it, raising ext/status with WR15 D6 if it was 0, and row 25 keeps it set. TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet; TestSDLCTxDisableInData and TestSDLCLoopTxDisable expectations edited |
 | 27 | Send Abort outside SDLC | TM PDF p.78 (printed 7-3) WR0: "This command always empties the transmit buffer and sets Tx Underrun/EOM bit in Read Register 0"; TM PDF p.94 (printed 7-19) RR0 D6: in async "the Send Abort command can be used to set the bit to one and at the same time cause an External/Status interrupt"; UM010901 PDF p.51 (printed 2-32) 2.4.9.2 | SPEC (TxD and Tx IP: INFERRED) | every mode: TBE sets, D6 sets with ext/status (WR15 D6) on its 0-to-1. Only SDLC sends the 1s; elsewhere TxD and a character already in the shift register are untouched. Emptying the buffer raises no Tx IP, as in SDLC before. The vector keeps a character in the buffer with the transmitter disabled (row 26). TestPins_SendAbortAsync |
 | 28 | Zero Count (RR0 D1, WR15 D1) | TM PDF p.42 (printed 4-7): "set when the counter ... reaches a count of 0 and is reset when the counter is reloaded"; UM010901 PDF p.311 (printed 7-6) Q&A: active "approximately two PCLK time periods"; against: TM PDF p.69 (printed 6-4): "for the clock cycle with a zero count, the zero count signal goes active"; same page: "While the baud rate generator is disabled the state of the zero count signal is held. This signal is forced active by a hardware reset"; TM PDF p.95 (printed 7-20) RR0 D1; TM PDF p.93 (printed 7-18) WR15 D1; UM010901 PDF p.51 (printed 2-32) 2.4.9.4: "While the Zero count IE bit in WR15 is reset, this bit is forced to 0" | INFERRED (the window) | Zero Count is set from the BRG clock that brings the count to 0 until the clock that reloads it: two BRG clocks here (with a time constant of 0, the clock after each load). Held while the BRG is off, set by a hardware reset. RR0 D1 reads it gated by WR15 D1, never latched; its setting with WR15 D1 closes the ext/status latches. Not built: the interrupt after Reset Ext/Status for a Zero Count that came while another was pending. TestPins_ZeroCount, TestPins_ZeroCountIEOff; TestPins_ReadRegisterImages expectations edited |
+| 29 | RR0 D4 in External Sync | TM PDF p.94 (printed 7-19) RR0 D4: "A High on the SYNC pin holds the Sync/Hunt bit in the reset condition"; UM010901 PDF p.129 (printed 5-22) the same | SPEC | D4 reads 1 while /SYNC is Low, 0 while High; both edges close the ext/status latch with WR15 D4. TestSyncRxExternal edited |
 
 ## Known gaps
 
