@@ -50,7 +50,7 @@ module z8030_scc_channel (
   output logic [2:0]  rr3_ip,        // {Rx, Tx, Ext/Status} IP, each gated by its enable
   output logic [3:0]  int_req,       // {Rx fires, Rx is special, Tx, Ext/Status} for /INT
   output logic        rts_n,         // WR5 D1, held Low under Auto Enables until sent
-  output logic        dtr_n,         // WR5 D7
+  output logic        dtr_n,         // WR5 D7, or the transmit request (WR14 D2)
   output logic        trxc_drive,    // WR11 D2
   output logic        sync_drive_o,  // /SYNC is an output (monosync, bisync)
   output logic        sync_low_o     // ... and is Low: a sync match
@@ -91,6 +91,7 @@ module z8030_scc_channel (
   logic [6:0]  tx_sub_count;
   logic [1:0]  tx_stop_bit;
   logic        tx_ip;
+  logic        crc_end;              // the flag or sync after a CRC loaded this PCLK
   logic        rx_int_next_char;
   logic        rx_int_forced;
   logic        rx_lock;              // a special character read holds the FIFO exit
@@ -210,7 +211,7 @@ module z8030_scc_channel (
   // transmitter, all seeing what the bus just did.
   logic [7:0]  n_wr [16];
   logic [7:0]  n_tx_buf, n_tx_shift;
-  logic        n_tx_buf_empty, n_tx_all_sent, n_tx_underrun_eom, n_tx_ip, n_txd;
+  logic        n_tx_buf_empty, n_tx_all_sent, n_tx_underrun_eom, n_tx_ip, n_txd, n_crc_end;
   tx_state_e   n_tx_state;
   logic [3:0]  n_tx_bit_count;
   logic [6:0]  n_tx_sub_count;
@@ -371,7 +372,7 @@ module z8030_scc_channel (
     for (int i = 0; i < 16; i++) n_wr[i] = wr[i];
     n_tx_buf = tx_buf; n_tx_shift = tx_shift;
     n_tx_buf_empty = tx_buf_empty; n_tx_all_sent = tx_all_sent;
-    n_tx_underrun_eom = tx_underrun_eom; n_tx_ip = tx_ip; n_txd = txd_q;
+    n_tx_underrun_eom = tx_underrun_eom; n_tx_ip = tx_ip; n_txd = txd_q; n_crc_end = crc_end;
     n_tx_state = tx_state; n_tx_bit_count = tx_bit_count;
     n_tx_sub_count = tx_sub_count; n_tx_stop_bit = tx_stop_bit;
     n_baud_counter = baud_counter; n_brg_out = brg_out; n_brg_reload = brg_reload; n_brg_zc = brg_zc;
@@ -420,7 +421,7 @@ module z8030_scc_channel (
         n_wr[14] = (wr[14] & 8'hC3) | 8'h20;
       end
       n_rts_hold = 1'b0;
-      n_tx_buf = 8'h00; n_tx_buf_empty = 1'b1; n_tx_all_sent = 1'b1; n_tx_ip = 1'b0;
+      n_tx_buf = 8'h00; n_tx_buf_empty = 1'b1; n_tx_all_sent = 1'b1; n_tx_ip = 1'b0; n_crc_end = 1'b0;
       n_tx_underrun_eom = 1'b1;
       n_ext_ip = 1'b0; n_ext_latch_closed = 1'b0;
       // A channel reset leaves the BRG running; a hardware reset stops it
@@ -557,6 +558,7 @@ module z8030_scc_channel (
     end
 
     if (pclk_rise) begin
+      n_crc_end = 1'b0;
       // /SYNC: in External Sync and async both edges are ext/status
       // transitions, none with the crystal oscillator.
       if ((is_ext_sync(n_wr[4][5:2]) || n_wr[4][3:2] != 2'b00) && !n_wr[11][7] &&
@@ -760,6 +762,7 @@ module z8030_scc_channel (
             n_tx_underrun_eom = 1'b1;
             if (n_wr[15][6]) `SCC_EXT_RAISE
           end else begin
+            n_crc_end = n_sd_tx_kind == 2'd2;
             n_sd_tx_sr = {8'h00, n_wr[10][3] && !lp_loop ? 8'hFF : n_wr[7]}; n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0;
           end
         end
@@ -800,6 +803,7 @@ module z8030_scc_channel (
             if (n_wr[15][6]) `SCC_EXT_RAISE
           end else begin
             // Sync idle; bisync keeps its 16-bit sync with WR10 D0.
+            n_crc_end = n_sd_tx_kind == 2'd2;
             if (!n_tx_underrun_eom) begin
               n_tx_underrun_eom = 1'b1;
               if (n_wr[15][6]) `SCC_EXT_RAISE
@@ -1236,7 +1240,7 @@ module z8030_scc_channel (
     for (int i = 0; i < 16; i++) if (WR_HELD[i]) wr[i] <= n_wr[i];
     tx_buf <= n_tx_buf; tx_shift <= n_tx_shift;
     tx_buf_empty <= n_tx_buf_empty; tx_all_sent <= n_tx_all_sent;
-    tx_underrun_eom <= n_tx_underrun_eom; tx_ip <= n_tx_ip; txd_q <= n_txd;
+    tx_underrun_eom <= n_tx_underrun_eom; tx_ip <= n_tx_ip; txd_q <= n_txd; crc_end <= n_crc_end;
     tx_state <= n_tx_state; tx_bit_count <= n_tx_bit_count;
     tx_sub_count <= n_tx_sub_count; tx_stop_bit <= n_tx_stop_bit;
     baud_counter <= n_baud_counter; brg_out <= n_brg_out; brg_reload <= n_brg_reload; brg_zc <= n_brg_zc;
@@ -1283,10 +1287,24 @@ module z8030_scc_channel (
     end
   end
 
+  // PCLK rises since the write that filled the transmit buffer, to 5.
+  logic [2:0] wr8_age;
+  always_ff @(posedge clk) begin
+    if (reset_ch)                                    wr8_age <= 3'd5;
+    else if (wr_en && wr_reg == 4'd8 && tx_buf_empty) wr8_age <= 3'd0;
+    else if (pclk_rise && wr8_age != 3'd5)           wr8_age <= wr8_age + 3'd1;
+  end
+
   assign txd = wr[14][3] ? rxd : tx_out;
   assign trxc_out_level = trxc_out_lvl;
   assign rts_n          = ~wr[5][1] & ~rts_hold;
-  assign dtr_n          = ~wr[5][7];
+  // WR14 D2: /DTR//REQ is Low while the transmit buffer is empty, High
+  // for the PCLK that loads the flag or sync after a CRC. A write that
+  // fills the buffer shows three PCLKs after its service, for at least two
+  // PCLKs even if the buffer has already moved on.
+  logic dtr_req_hi;
+  assign dtr_req_hi     = ~tx_buf_empty & (wr8_age >= 3'd3) | wr8_age == 3'd3 | wr8_age == 3'd4;
+  assign dtr_n          = wr[14][2] ? dtr_req_hi | crc_end : ~wr[5][7];
   assign trxc_drive     = wr[11][2];
 
 

@@ -30,7 +30,7 @@
 | CIO vectors | `make test-cio` | 199 of 199 (53 partial, 61 hand-written) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |
 | CIO daisy-chain acknowledge | `make test-cio-iack` | 10 of 10 |
-| SCC vectors | `make test-scc` | 198 of 198 |
+| SCC vectors | `make test-scc` | 201 of 201 |
 | SCC timing | `make test-scc-timing` | 15 of 15 |
 | SCC daisy-chain acknowledge | `make test-scc-iack` | 11 of 11 |
 | SCC async receive, sender off rate | `make test-scc-async-rx` | 14 of 14 (-3% to +3%, one and two stop bits; +/-10% fails as it must) |
@@ -133,8 +133,7 @@ utilization in those files, boundary flops included.
   capture; the manual forbids it (CPU RefMan 1982 PDF p.135).
 - SCC: /W//REQ pins not built; also not built: SDLC Loop in FM,
   /SYNC as an output in SDLC, TM 4-7's ext/status
-  re-close after an odd number of /DCD, /CTS or /SYNC transitions,
-  the DTR/REQ request.
+  re-close after an odd number of /DCD, /CTS or /SYNC transitions.
 - CPU undefined words: 4236 undefined first words take the privileged trap.
   9Cxy runs as TESTL RRx and 7B0D as MREQ R0; the real CPU runs the rest as
   some other instruction (CPU RefMan 1982 p.274, note 3), unknown which until
@@ -160,4 +159,4 @@ utilization in those files, boundary flops included.
 | MMU | 90 | |
 | FPU | 1382 pin + 20 Data Processor + 474 system + decode digests | 1 `X unsupported`; dp 15 MB, queue sweeps 18 MB |
 | CIO | 199 | 53 `X partial`; 61 hand-written |
-| SCC | 198 | 145 pure pin-seam (`F POKES 0`) |
+| SCC | 201 | 148 pure pin-seam (`F POKES 0`) |
