@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (208 files from 131 tests); make fragment
+`vectors/k8030_scc/*.vec` (209 files from 132 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -157,10 +157,16 @@ vector, except the controls named, fails on the RTL before its change.
   TestSyncLoopbackCRC (2), TestSyncParity, TestSyncRxBisyncHunt (2),
   TestSyncRxCRCEnableDelay (2) and TestSyncWriteOnReceiveEdge.001; each
   Low pulse moves four PCLKs later.
+* /SYNC as an output in SDLC (row 37): TestPins_SyncCrystalOption, a
+  copy of TestSyncPinOutput with WR11 D7 set on B (/SYNC B not driven).
+  Expectations edited by script to UM010901 PDF p.18 and p.98, TM PDF p.14
+  and p.59 (printed 1-7, 4-23, 1-5, 5-10): the /SYNC drive and output
+  bits, and the final SDLC_SyncOut fields, of the 55 vectors that select
+  SDLC.
 
 ## What is covered
 
-208 files from 131 tests, all PASS. 155 are pure pin vectors (`F POKES
+209 files from 132 tests, all PASS. 156 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -176,7 +182,7 @@ alone is 40, one per phase offset).
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3) |
 | async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx |
 | SDLC and SDLC Loop | TestSDLC* (34 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx |
-| monosync, bisync, external sync | TestSync* (22 files), TestPins_SyncLoopX21 |
+| monosync, bisync, external sync | TestSync* (22 files), TestPins_SyncLoopX21, TestPins_SyncCrystalOption |
 | DPLL, NRZI, FM | TestDPLL*, TestEncode* (16 files) |
 
 ### Ladder (suggested order, shortest first)
@@ -271,14 +277,15 @@ source is silent; the reading taken is stated.
 | 34 | /W//REQ: Wait and Request (WR1 D7:D5) | TM PDF p.42-43 (printed 4-7, 4-8) 4.3.1, 4.3.2: on the Z8030 WAIT goes active "in response to DS going active, but only if" WR8 is written with the buffer full or RR8 read with no character, open-drain, "released in response to the falling edge of PCLK"; 4.3.4 (PDF p.43): Request "driven High" while selected but not enabled, Low while the transmit buffer is empty, even with the transmitter disabled, pulsed High for one PCLK as the flag or sync after a CRC loads, High "in response to the falling edge of DS" of the WR8 write; 4.3.6 (PDF p.45): receive the same on a character in the buffer, held High from the read of a special-condition character until Error Reset; Fig 4-5 (PDF p.46): /W//REQ falls 1.5 PCLK after /DTR//REQ, on a PCLK fall; Figs 4-3, 4-4 (PDF p.44) and 4-8 (PDF p.47): the Wait release and the Request assert on the same PCLK fall; 4.3.4: "only one falling edge on REQUEST per character requested"; WR1 text (PDF p.79) says the CRC-end pulse is Low, 4.3.4 says High: High taken; DS PDF p.18 rows 25, 26 TdDS(W), TdDSf(REQ): the /DS-fall assert and release; WR1 (PDF p.79): "only when the SCC is not selected"; DS PDF p.20 (printed 650) TdPC(REQ), TdPC(W): both timed from the PCLK fall | INFERRED (Request held while /DS is Low; Request moves 1.5 PCLK after the status as modelled; a /DS rise drops a held access) | Wait: the pin pulls Low at the /DS fall of a waiting access, the access is held and serviced at the first PCLK rise that sees the buffer ready, and the pin floats at the next PCLK fall. Request: the matching access's service rise takes no status from before it, so /DS Low for one PCLK or less gives no second falling edge. Request: the buffer status is taken at a PCLK rise and reaches the pin at the following fall, not while /DS is Low; the WR8 write or RR8 read releases it at /DS. TestPins_WReqTxRequest, TestPins_WReqRxRequest, TestPins_WReqWaitTx, TestPins_WReqWaitRx, TestPins_WReqTxSyncCRC, TestPins_WReqTxShortDS |
 | 35 | Reset Ext/Status with the latch closed | TM PDF p.42 (printed 4-7): "after the Reset External/Status Interrupt command is issued, if the latches are closed, they remain closed if there is any odd number of transitions on an input; they will be open if there is an even number"; TM PDF p.41 (printed 4-6) Break/Abort: "both transitions are guaranteed to cause the latches to close, even if another External/Status interrupt is pending"; TM PDF p.95 (printed 7-20) RR0 D1: "If the Zero Count condition does not persist beyond the end of the interrupt service routine, no interrupt will be generated"; UM010901 PDF p.51 (printed 2-32) the same | INFERRED (what the latch holds; Sync/Hunt, Tx Underrun/EOM) | with the latch closed, Reset Ext/Status closes it again, keeping the interrupt, if an enabled /DCD, /CTS or Sync/Hunt differs from its latched value, a Break/Abort edge came while it was closed, Zero Count is set with WR15 D1, or Tx Underrun/EOM was set since. It then holds the present values. Otherwise it opens. While closed, RR0 bits whose WR15 enable is 0 read live (TM PDF p.41: "a read of RR0 returns the current status for any bits whose individual enable is 0"). TestPins_ExtStatusReclose |
 | 36 | /SYNC output in monosync and bisync | TM PDF p.52 (printed 5-3): input timing Fig 5-2, output Fig 5-3 (captions swapped); UM010901 PDF p.86-87 (printed 4-11, 4-12) Figs 4-6 input, 4-7 output: the change at the fourth PCLK rise after the first that finds /RTxC High, "State Changes in One /RTxC Clock Cycle"; UM010902 p.105-106 (PDF p.112-113) the same; DS PDF p.21 (printed 651) System Timing row 3 TdRXC(SY) 4-7 TcPC, note 2 (the receive clock pin); UM010901 PDF p.101 (printed 4-26): Low for one receive clock | INFERRED (the count of four; the same delay from a BRG or DPLL edge; a reset clears a pulse on its way, a receiver disable does not) | Low from the receive clock that takes the last sync bit, for one receive clock, at the pin four PCLK rises later. TestSyncPinOutput |
+| 37 | /SYNC as an output in SDLC | UM010901 PDF p.18 (printed 1-7): "The /SYNC pins switch from input to output when monosync, bisync, or SDLC is programmed in WR4 and sync modes are enabled"; TM PDF p.14 (printed 1-5): outputs "with the crystal oscillator not selected"; TM PDF p.59 (printed 5-10): Low "to signal that a flag has been recognized"; UM010901 PDF p.98 (printed 4-23) Fig 4-12 | SPEC (the drive); INFERRED (every flag, Hunt or not; the row 36 delay; a BRG edge in its own PCLK step; the DPLL receive output's fall as the edge) | driven High from the WR4 write selecting a sync mode but External Sync, whatever Rx Enable says, not with WR11 D7; each flag pulls it Low as row 36. TestPins_SyncCrystalOption and the SDLC vectors |
 
 ## Known gaps
 
-* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30-36 INFERRED in whole or part.
+* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30-37 INFERRED in whole or part.
 * OPEN, with row 15: the other System Timing rows of DS PDF p.21 (printed
   651) are not modelled: TdRXC(REQ), TdRXC(W), TdRXC(INT) (8-12 TcPC) and
   TdTXC(REQ), TdTXC(W), TdTXC(DRQ), TdTXC(INT).
-* Not built: SDLC Loop in FM and /SYNC as an output in SDLC.
+* Not built: SDLC Loop in FM.
 * Local Loopback and Auto Echo are vectored in async x16 only: no sync,
   SDLC or x1 coded case, no Send Break in either mode, no /DCD toggle.
 * Not audited against the sources: SDLC, byte sync and the DPLL (the

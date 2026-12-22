@@ -52,8 +52,8 @@ module z8030_scc_channel (
   output logic        rts_n,         // WR5 D1, held Low under Auto Enables until sent
   output logic        dtr_n,         // WR5 D7, or the transmit request (WR14 D2)
   output logic        trxc_drive,    // WR11 D2
-  output logic        sync_drive_o,  // /SYNC is an output (monosync, bisync)
-  output logic        sync_low_o,    // ... and is Low: a sync match
+  output logic        sync_drive_o,  // /SYNC is an output (monosync, bisync, SDLC)
+  output logic        sync_low_o,    // ... and is Low: a sync match or flag
   output logic [2:0]  wreq_mode,     // WR1 D7:D5, the /W//REQ function
   output logic        req_tx,        // transmit request: buffer empty, not ending a CRC
   output logic        req_rx,        // receive request: a character at the exit, not locked
@@ -162,11 +162,12 @@ module z8030_scc_channel (
   function automatic logic is_ext_sync(input logic [5:2] m);
     is_ext_sync = m == 4'b1100;
   endfunction
-  logic sdlc, bsync, ext_sync;
+  logic sdlc, ext_sync;
   assign sdlc     = is_sdlc(wr[4][5:2]);
-  assign bsync    = is_bsync(wr[4][5:2]);
   assign ext_sync = is_ext_sync(wr[4][5:2]);
-  assign sync_drive_o = bsync && !ext_sync;
+  // An output in every sync mode but External Sync; the crystal option
+  // takes the pin.
+  assign sync_drive_o = sync_mode && !ext_sync && !wr[11][7];
 
   logic dcd_rr0, cts_rr0, brk_rr0, unr_rr0;
   // A closed latch holds only the bits whose WR15 enable is set.
@@ -300,7 +301,7 @@ module z8030_scc_channel (
   logic [3:0]  sd_n;
   logic        sd_out, sd_b, sd_del, sd_done;
   logic        sd_mode, bs_mode, bs_ext, bs_load, n_sd_tx_crc_on, n_sd_crc_on;
-  logic        n_sd_strip_prev, n_sd_sync_out, n_sync_pin;
+  logic        n_sd_strip_prev, n_sd_sync_out, n_sync_pin, sync_hit;
   logic [1:0]  n_sd_rx_pend;
   logic        n_lp_on, n_lp_send, n_lp_poll, n_lp_bit, n_lp_conv, lp_loop, lp_rep, sd_cut, bs_hold;
   logic [2:0]  n_lp_drain;
@@ -378,6 +379,7 @@ module z8030_scc_channel (
     sd_par_err = 1'b0; sd_n = 4'd8; tx_pbit = 1'b0;
     n_sd_tx_crc_on = sd_tx_crc_on; n_sd_rx_pend = sd_rx_pend; n_sd_crc_on = sd_crc_on;
     n_sd_strip_prev = sd_strip_prev; n_sd_sync_out = sd_sync_out; n_sync_pin = sync_pin;
+    sync_hit = 1'b0;
     n_lp_on = lp_on; n_lp_send = lp_send; n_lp_poll = lp_poll; n_lp_bit = lp_bit;
     n_lp_conv = lp_conv; n_lp_drain = lp_drain; lp_loop = 1'b0; lp_rep = 1'b0;
     sd_cut = 1'b0; sd_fill = 16'h0000; sd_slot = 4'd0; bs_hold = 1'b0;
@@ -1030,6 +1032,7 @@ module z8030_scc_channel (
             end
           end
           if (n_sd_rx_raw == n_wr[7]) begin
+            sync_hit = 1'b1;
             if (n_sd_hunt) begin
               n_sd_hunt = 1'b0;
               if (n_wr[15][4]) `SCC_EXT_RAISE
@@ -1064,16 +1067,15 @@ module z8030_scc_channel (
             n_sd_hunt = 1'b1;
             if (n_wr[15][4] && !bs_ext) `SCC_EXT_RAISE
           end
-          n_sd_sync_out = 1'b0;
         end else begin
           n_sd_rx_hist = {rx_dec, n_sd_rx_hist[31:15]};
-          n_sd_sync_out = !bs_ext && sync_match(n_sd_rx_hist[31:16], n_wr[7], n_wr[6], n_wr[4][4], n_wr[10][0]);
+          sync_hit = !bs_ext && sync_match(n_sd_rx_hist[31:16], n_wr[7], n_wr[6], n_wr[4][4], n_wr[10][0]);
           if (n_sd_hunt) begin
             rx_crc_post = 1'b1; n_sd_rx_cnt = 4'd0; n_sd_rx_pend = 2'd0; n_sd_strip_prev = 1'b1;
             if (bs_ext && !n_sync_pin) begin
               // The bit before /SYNC fell was the first of the character.
               n_sd_rx_cnt = 4'd2; n_sd_hunt = 1'b0;
-            end else if (n_sd_sync_out) begin
+            end else if (sync_hit) begin
               n_sd_hunt = 1'b0;
               if (n_wr[15][4]) `SCC_EXT_RAISE
               if (bs_hold && n_wr[10][4]) n_lp_poll = 1'b1;
@@ -1110,6 +1112,9 @@ module z8030_scc_channel (
           end
         end
       end
+
+      // /SYNC is Low for the receive clock after a sync match or flag.
+      if (rx_edge) n_sd_sync_out = sync_hit;
 
       // The one CRC checker. SDLC hunt presets first; a pushed character
       // takes its CRC error from the stepped value; a flag or byte-sync
