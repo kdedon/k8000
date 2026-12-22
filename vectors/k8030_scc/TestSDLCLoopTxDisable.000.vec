@@ -4168,7 +4168,7 @@ F A_RxFIFOErr2 0
 F A_RxFIFOLen 0
 F A_RxErrSticky 0
 F A_RxShiftErr 0
-F A_TxUnderrunEOM 0
+F A_TxUnderrunEOM 1
 F A_BaudCounter 6
 F A_BrgOut 0
 F A_BrgReload 0

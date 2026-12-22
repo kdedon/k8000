@@ -508,6 +508,11 @@ module z8030_scc_channel (
               !(tx_all_sent && tx_buf_empty))
             n_rts_hold = 1'b1;
           if (wr_data[1]) n_rts_hold = 1'b0;
+          // Disabling the transmitter sets Tx Underrun/EOM.
+          if (!wr_data[3] && !n_tx_underrun_eom) begin
+            n_tx_underrun_eom = 1'b1;
+            if (n_wr[15][6]) `SCC_EXT_RAISE
+          end
         end
         4'd8: begin
           n_tx_ip        = 1'b0;
