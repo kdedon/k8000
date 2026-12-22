@@ -14,8 +14,8 @@
 // ordinary level-sampled port data.
 //
 // Port inputs (PA, PB, PC) are sampled on the master clock: the board
-// synchronises any that come from outside the clk domain. Not built: the
-// bidirectional port mode and Port Link Control (MCCR D3 is stored only).
+// synchronises any that come from outside the clk domain. Not built: Port
+// Link Control (MCCR D3 is stored only).
 
 `default_nettype none
 
@@ -263,7 +263,7 @@ module z8036_cio (
       pt   = regs[REG_PAMOD + 6'(8*p+6)];
       pm   = regs[REG_PAMOD + 6'(8*p+7)];
       en   = p == 0 ? regs[REG_MCCR][MCCR_PAE] : regs[REG_MCCR][MCCR_PBE];
-      hs_on[p] = en && (md[7:6] == 2'd1 || md[7:6] == 2'd2);
+      hs_on[p] = en && md[7:6] != 2'd0;
       part = pm | pt;
       m    = (~pm & pt & (pm_s2[p] ^ pm_s1[p]))
            | (pm & ~pt & ~(pm_s1[p] ^ pp))
@@ -303,9 +303,9 @@ module z8036_cio (
 
 
   // ---- handshake -------------------------------------------------------------
-  // Ports A and B as input or output ports: pins <-> Buffer <-> Input or
-  // Output register, with the handshake lines on Port C. pmf and ip are
-  // working copies of the port's status bits.
+  // Ports A and B as input, output or bidirectional ports: pins <-> Buffer
+  // <-> Input or Output register, with the handshake lines on Port C. pmf
+  // and ip are working copies of the port's status bits.
   typedef struct packed {
     logic [7:0] bf_d, inp;
     logic       bf, irf, ore, obf;  // buffer full, input full, output empty, buffer out
@@ -313,6 +313,8 @@ module z8036_cio (
     logic       lv, pnd;            // ack level last clock, ack edge since the last step
     logic [7:0] ad;                 // port data at the held ack fall
     logic [4:0] dsk;                // PCLK falls left before /DAV
+    logic       dout;               // bidirectional: running as an output port
+    logic       rdn, wrn;           // bidirectional: Input read, Output written, until IP clears
     logic       pmf, ip;
   } hs_t;
 
@@ -325,7 +327,7 @@ module z8036_cio (
   assign hs[0] = hs_t'({hs_q[0], 2'b00});
   assign hs[1] = hs_t'({hs_q[1], 2'b00});
   logic [3:0] hs_drive, hs_mask, hs_drive_nx, hs_mask_nx;
-  logic [1:0] hs_ipset, hs_isin, hs_tw, hs_pl;
+  logic [1:0] hs_ipset, hs_isin, hs_inq, hs_bid, hs_tw, hs_pl;
   // Pulsed handshake: C/T3 sits in the port's ACKIN or DAV path.
   assign hs_pl = {regs[REG_PAMOD + 6'd9][7:6] == 2'd2, regs[REG_PAMOD + 6'd1][7:6] == 2'd2};
   logic [2:0] hs_rws [0:1];
@@ -350,12 +352,13 @@ module z8036_cio (
   endfunction
 
   // Buffer to Input register, held while PMF and IP are both set.
+  // A bidirectional port holds the byte while IP is set.
   function automatic hs_t hs_prop(input hs_t s, input logic [7:0] md, input logic [7:0] pp,
                                   input logic [7:0] pt, input logic [7:0] pm);
     hs_t  r;
     logic hit;
     r = s;
-    if (s.bf && !s.irf && !(s.pmf && s.ip)) begin
+    if (s.bf && !s.irf && !((s.pmf || md[7:6] == 2'd3) && s.ip)) begin
       hit = md[2:1] == 2'd0 || hs_cmp(md, pp, pt, pm, s.bf_d);
       if (md[2:1] != 2'd0) r.pmf = hit;
       r.inp = s.bf_d;
@@ -366,8 +369,12 @@ module z8036_cio (
     return r;
   endfunction
 
-  // REQUEST: a byte to read or room to write; two with ITB.
-  function automatic logic hs_ready(input hs_t s, input logic [2:0] rws, input logic itb);
+  // REQUEST: a byte to read or room to write; two with ITB. Special
+  // REQUEST on a bidirectional port shows the register off the data path:
+  // Output empty while IN/OUT is High, Input full while it is Low.
+  function automatic logic hs_ready(input hs_t s, input logic [2:0] rws, input logic itb,
+                                    input logic bid, input logic io);
+    if (bid && rws == 3'd4) return io ? s.ore : s.irf;
     case (rws)
       3'd7, 3'd3, 3'd4: return itb ? s.irf && s.bf : s.irf;
       3'd5, 3'd1:       return itb ? s.ore && !s.obf : s.ore;
@@ -379,9 +386,9 @@ module z8036_cio (
   always_comb begin
     logic [7:0] md, sp, pp, pt, pm, din, dout;
     logic [1:0] rdb, ackb, reqb;
-    logic       ack, lack, afall, arise, il, hit, took, dg;
+    logic       ack, lack, afall, arise, il, hit, took, dg, bid, io, isin;
     hs_t        s;
-    {ack, lack, afall, arise, hit, took, dg} = '0;
+    {ack, lack, afall, arise, hit, took, dg, bid, io, isin} = '0;
     hs_as       = hs;
     hs_drive_nx = hs_drive;
     hs_mask_nx  = hs_mask;
@@ -394,33 +401,54 @@ module z8036_cio (
       pm   = regs[REG_PAMOD + 6'(8*p+7)];
       din  = p == 0 ? in_a : in_b;
       dout = p == 0 ? out_a : out_b;
-      hs_isin[p] = md[7:6] == 2'd1;
-      hs_tw[p]   = sp[7:6] == 2'd3;
+      bid  = md[7:6] == 2'd3;
+      // IN/OUT, PC0: High asks for input.
+      io   = in_c[0];
+      isin = md[7:6] == 2'd1 || (bid && !hs[p].dout);
+      hs_tw[p]   = sp[7:6] == 2'd3 && !bid;
       hs_rws[p]  = sp[5:3];
       il   = !sp[6];                          // interlocked or pulsed
       // Table 1: Port B's two-wire lines sit on PC1/PC0/PC3.
-      {rdb, ackb, reqb} = (p == 1 && !hs_tw[p]) ? {2'd1, 2'd0, 2'd3} : {2'd3, 2'd2, 2'd1};
+      {rdb, ackb, reqb} = (p == 1 && !hs_tw[p] && !bid) ? {2'd1, 2'd0, 2'd3} : {2'd3, 2'd2, 2'd1};
       s     = hs[p];
       s.pmf = pm_pmf_nx[p];
       s.ip  = regs[REG_PACS + 6'(p)][CS_IP];
       hs_ipset[p] = 1'b0;
       // An ack edge between steps is held, so a short pulse still counts:
       // each step moves the ack one edge.
-      lack = hs_pl[p] && hs_isin[p] ? !ct[2].out : pc_in[ackb] ^ regs[REG_PCPOL][3'(ackb)];
+      lack = hs_pl[p] && isin ? !ct[2].out : pc_in[ackb] ^ regs[REG_PCPOL][3'(ackb)];
       // With PCE 0 the handshake idles and its internal ACKIN is High,
       // which ends an interlock wait like an ACKIN rise.
       if (!regs[REG_MCCR][MCCR_PCE]) begin
         {s.pack, s.pnd, s.aw, lack} = 4'b1001;
       end
+      // Disabled or not bidirectional: the port starts again as input.
+      if (!hs_on[p] || !bid) {s.dout, s.rdn, s.wrn} = 3'b000;
       if ((as_rise || hs_wclk[p]) && !in_reset && hs_on[p] && regs[REG_MCCR][MCCR_PCE]) begin
-        ack    = hs_pl[p] && hs_isin[p] ? !ct[2].out : in_c[ackb];
+        ack    = hs_pl[p] && isin ? !ct[2].out : in_c[ackb];
         ack    = s.pnd || ack != s.pack ? !s.pack : s.pack;
         if (s.pnd && s.pack) din = s.ad;
         s.pnd  = 1'b0;
         afall  = s.pack && !ack;
         arise  = !s.pack && ack;
         s.pack = ack;
-        if (hs_isin[p]) begin
+        // Bidirectional: an access held by IP completes once IP is clear,
+        // and the port runs in the direction IN/OUT asks for. Turning to
+        // output with the Output register empty sets IP.
+        if (bid) begin
+          if (s.rdn && !s.ip) {s.irf, s.rdn} = 2'b00;
+          if (s.wrn && !s.ip) {s.ore, s.wrn} = 2'b00;
+          if (!s.dout && !io) begin
+            s.dout = 1'b1;
+            if (s.ore && !md[3]) s.ip = 1'b1;
+          end else if (s.dout && io) begin
+            s.dout = 1'b0;
+            {s.obf, s.aw, s.rd} = 3'b001;
+            s.dsk = 5'd0;
+          end
+          isin = !s.dout;
+        end
+        if (isin) begin
           // The strobed handshake latches on every /ACKIN fall, overrun or not.
           if (afall && (sp[7:6] == 2'd1 || (!s.bf && !(md[4] && s.irf)))) begin
             s.bf_d = din;
@@ -473,14 +501,14 @@ module z8036_cio (
         hs_ipset[p] = s.ip && !regs[REG_PACS + 6'(p)][CS_IP];
         hs_mask_nx[rdb]  = 1'b1;
         hs_drive_nx[rdb] = s.rd;
-        if (hs_tw[p] && hs_isin[p]) begin
+        if (hs_tw[p] && isin) begin
           hs_mask_nx[0]  = 1'b1;
           hs_drive_nx[0] = s.dac;
         end
         // /WAIT idles High; it is asserted per access at the pins.
         if (sp[5:3] == 3'd4 || sp[5:3] == 3'd5 || sp[5:3] == 3'd7) begin
           hs_mask_nx[reqb]  = 1'b1;
-          hs_drive_nx[reqb] = hs_ready(s, sp[5:3], md[5]);
+          hs_drive_nx[reqb] = hs_ready(s, sp[5:3], md[5], bid, io);
         end else if (sp[5:3] == 3'd1 || sp[5:3] == 3'd3) begin
           hs_mask_nx[reqb]  = 1'b1;
           hs_drive_nx[reqb] = 1'b1;
@@ -496,6 +524,17 @@ module z8036_cio (
     end
   end
   // verilator lint_on UNUSEDSIGNAL
+
+  // Input direction as the pins show it, and after this sample's step.
+  always_comb begin
+    logic [1:0] pts;
+    for (int p = 0; p < 2; p++) begin
+      pts        = regs[REG_PAMOD + 6'(8*p)][7:6];
+      hs_bid[p]  = pts == 2'd3;
+      hs_inq[p]  = pts == 2'd1 || (hs_bid[p] && !hs[p].dout);
+      hs_isin[p] = pts == 2'd1 || (hs_bid[p] && !hs_as[p].dout);
+    end
+  end
   // ---- interrupt sources -----------------------------------------------------
   // Priority, highest first: C/T 3, port A, C/T 2, port B, C/T 1. A source
   // is blocked while it or any higher one is under service.
@@ -667,7 +706,7 @@ module z8036_cio (
     for (int p = 0; p < 2; p++)
       if (hs_on[p] && hs_pl[p]) begin
         ct3_link  = 1'b1;
-        ct3_ltrig = ct3_ltrig || (hs_isin[p] ? !pc_live[p == 0 ? 2 : 0] : !hs[p].rd);
+        ct3_ltrig = ct3_ltrig || (hs_inq[p] ? !pc_live[p == 0 ? 2 : 0] : !hs[p].rd);
       end
   end
   assign ct_trig_in = {ct3_link ? ct3_ltrig : pc_live[2], pb_live[2], pb_live[6]};
@@ -788,6 +827,21 @@ module z8036_cio (
             && ((hs_rws[p] == 3'd3 && !s.irf) || (hs_rws[p] == 3'd1 && !s.ore))) begin
           wait_nx     = 1'b1;
           hs_wr_ok[p] = 1'b0;
+        end else if (hs_bid[p]) begin
+          // Running as an input port, the Input register empties once it is
+          // read and IP is clear; the Output register fills once written
+          // and IP is clear. Either order.
+          if (r_w && s.irf) begin
+            if (hs_isin[p] && s.ip) s.rdn = 1'b1;
+            else begin
+              {s.irf, s.rdn} = 2'b00;
+              s = hs_prop(s, md, regs[REG_PAMOD + 6'(8*p+5)], regs[REG_PAMOD + 6'(8*p+6)],
+                          regs[REG_PAMOD + 6'(8*p+7)]);
+            end
+          end else if (!r_w) begin
+            if (s.ip) s.wrn = 1'b1;
+            else {s.ore, s.wrn} = 2'b00;
+          end
         end else if (r_w) begin
           if (hs_isin[p] && s.irf && !(s.pmf && s.ip)) begin
             s.irf = 1'b0;
@@ -831,9 +885,9 @@ module z8036_cio (
     else if (ct_reg)
       rd_data = {reg_cur[7:2], 1'b0, ct_cip[ct_idx]};
     else if (cyc_reg == REG_PAD && hs_on[0])
-      rd_data = hs_isin[0] ? hs_as[0].inp : out_a;
+      rd_data = regs[REG_PAMOD][7:6] != 2'd2 ? hs_as[0].inp : out_a;
     else if (cyc_reg == REG_PBD && hs_on[1])
-      rd_data = hs_isin[1] ? hs_as[1].inp : out_b;
+      rd_data = regs[REG_PBMOD][7:6] != 2'd2 ? hs_as[1].inp : out_b;
     else if (cyc_reg == REG_PAD)
       rd_data = port_read((lpm_valid[0] && regs[REG_PACS][CS_IP] ? lpm_latch[0] : in_a)
                           ^ regs[REG_PAPOL], out_a, regs[REG_PADIR],
@@ -1021,14 +1075,14 @@ module z8036_cio (
     hs_drv = hs_drive;
     hs_msk = hs_mask;
     for (int p = 0; p < 2; p++) begin
-      reqb = (p == 1 && !hs_tw[p]) ? 2'd3 : 2'd1;
+      reqb = (p == 1 && !hs_tw[p] && !hs_bid[p]) ? 2'd3 : 2'd1;
       if (hs_on[p] && regs[REG_MCCR][MCCR_PCE] && (hs_rws[p] == 3'd1 || hs_rws[p] == 3'd3)) begin
         w = wait_stall && owned && !ds_n && cyc_reg == REG_PAD + 6'(p) && !hs_wready[p];
         hs_msk[reqb] = 1'b1;
         hs_drv[reqb] = !w;
       end
       // A pulsed output's DAV pin is the inverted C/T3 output.
-      if (hs_on[p] && hs_pl[p] && !hs_isin[p]) hs_drv[p == 0 ? 3 : 1] = !ct[2].out;
+      if (hs_on[p] && hs_pl[p] && !hs_inq[p]) hs_drv[p == 0 ? 3 : 1] = !ct[2].out;
     end
   end
 
@@ -1052,10 +1106,10 @@ module z8036_cio (
   // an input port drives none, whatever the direction register says. The
   // handshake's Port C lines override PCDIR but keep Port C's polarity.
   logic [7:0] pa_dir, pb_dir;
-  assign pa_dir   = hs_on[0] ? {8{hs_isin[0]}} : regs[REG_PADIR];
-  assign pb_dir   = hs_on[1] ? {8{hs_isin[1]}} : regs[REG_PBDIR];
-  assign pa_lvl   = (hs_on[0] && !hs_isin[0] ? hs[0].bf_d : out_a) ^ regs[REG_PAPOL];
-  assign pb_lvl   = (hs_on[1] && !hs_isin[1] ? hs[1].bf_d : pb_data) ^ regs[REG_PBPOL];
+  assign pa_dir   = hs_on[0] ? {8{hs_inq[0]}} : regs[REG_PADIR];
+  assign pb_dir   = hs_on[1] ? {8{hs_inq[1]}} : regs[REG_PBDIR];
+  assign pa_lvl   = (hs_on[0] && !hs_inq[0] ? hs[0].bf_d : out_a) ^ regs[REG_PAPOL];
+  assign pb_lvl   = (hs_on[1] && !hs_inq[1] ? hs[1].bf_d : pb_data) ^ regs[REG_PBPOL];
   assign pc_lvl   = pc_data ^ regs[REG_PCPOL][3:0];
   assign pa_out   = pa_lvl;
   assign pb_out   = pb_lvl;
