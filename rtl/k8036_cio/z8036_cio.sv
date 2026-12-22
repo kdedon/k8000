@@ -834,8 +834,11 @@ module z8036_cio (
       hs_wr_ok[p] = 1'b1;
       if ((hs_acc || hs_rel) && hs_on[p] && cyc_reg == REG_PAD + 6'(p)) begin
         if (hs_rel) wait_nx = 1'b0;
+        // A bidirectional port's input /WAIT holds reads only, its output
+        // /WAIT writes only.
         if (hs_acc && regs[REG_MCCR][MCCR_PCE]
-            && ((hs_rws[p] == 3'd3 && !s.irf) || (hs_rws[p] == 3'd1 && !s.ore))) begin
+            && ((hs_rws[p] == 3'd3 && !s.irf && (r_w || !hs_bid[p]))
+             || (hs_rws[p] == 3'd1 && !s.ore && (!r_w || !hs_bid[p])))) begin
           wait_nx     = 1'b1;
           hs_wr_ok[p] = 1'b0;
         end else if (hs_bid[p]) begin

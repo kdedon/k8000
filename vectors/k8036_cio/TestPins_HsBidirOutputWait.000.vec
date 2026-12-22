@@ -1,0 +1,87 @@
+K8000VEC 1 cio
+test TestPins_HsBidirOutputWait 0
+# hand-written
+# TM 2-6 Table 2-4 (PDF 17): PTS 11 bidirectional port, interlocked or strobed handshake
+# TM 3-4 Table 3-1 (PDF 32) / DB p.679 Table 1: bidirectional Port A or B: PC3 RFD or /DAV,
+#   PC2 /ACKIN, PC1 REQUEST//WAIT or bit I/O, PC0 IN//OUT
+# TM 3-18 (PDF 46): PC0 programmed as an input bit makes the port a slave; the direction is
+#   set by the IN/OUT line (High = input, TM 3-21); input and output registers independent
+# TM 3-19 (PDF 47): reading the data register gives the Input Data register; writing fills
+#   the Output register, regardless of the direction
+# TM 3-19 3.4.4.1: in bidirectional input IP is cleared only by command; the Input register
+#   stays full until it is read and IP is cleared (in any order). DB p.679: IP cleared by command
+# TM 3-20 (PDF 48) 3.4.4.3: in bidirectional output IP is cleared only by command; the Output
+#   register stays empty until it is written and IP is cleared (in any order)
+# DB p.679: handshake data lines have no 1's catchers and follow the port direction
+# The handshake steps at each /AS rise (ledger row 10, this design's step rule); a held
+#   access completes at the first step after IP clears (INFERRED)
+# TM 2-8 Table 2-7: RWS 001 output /WAIT; TM 3-21 (PDF 49) 3.4.5.2: for an output port /WAIT is
+#   pulled Low when an attempt is made to write the Output Data register while it is still full.
+#   INFERRED on a bidirectional port: output /WAIT acts on writes only
+# TM 2-6 SB: single-buffered, the Output register empties only when the byte is taken (ACKIN fall)
+# TM 3-21: while /WAIT is asserted internal status is updated using PCLK (DECISIONS /WAIT row);
+#   the held write completes when the Output register empties; IP is then set, so the byte waits
+#   for IP to clear (TM 3-20 3.4.4.3)
+# exit reset; configure, then enable (DB p.684)
+T 27 00 00 00 0 0F 00 00 00 00 00 0 0
+T 47 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 0 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 0C 00 00 4 0F 00 00 00 00 00 0 0
+T 47 0F 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 40 00 00 4 0F 00 00 00 00 00 0 0
+T 47 D0 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 42 00 00 4 0F 00 00 00 00 00 0 0
+T 47 08 00 00 4 0F 00 00 00 00 00 0 0
+T 6B 00 00 00 4 0F 00 00 00 00 00 0 0
+T 27 02 00 00 4 0F 00 00 00 00 00 0 0
+T 47 14 00 00 4 0F 00 00 00 00 00 2 2
+T 6B 00 00 00 4 0F 00 00 00 00 00 2 2
+# the handshake lines come up at the first step after the enable
+T 27 00 00 00 4 0F 00 00 00 00 00 2 2
+T 47 80 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 27 10 00 00 4 0F 00 00 FF 00 00 A A
+T 47 C0 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 2B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 07 00 00 FF 00 00 A A
+T 27 10 00 00 4 07 00 00 FF 00 00 A A
+T 47 A0 00 00 4 07 00 00 FF 00 00 A A
+T 6B 00 00 00 4 07 00 00 FF 00 00 A A
+T 2B 00 00 00 4 07 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 27 1A 00 00 4 0F 00 00 FF 00 00 A A
+T 47 01 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 2B 00 00 00 4 0F 00 00 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 01 FF 00 00 2 A
+# a read is not held by the output /WAIT
+T 37 1A 00 00 4 0F 00 01 FF 00 00 2 A
+T 57 00 00 00 4 1F 00 01 FF 00 00 2 A
+T 6B 00 00 00 4 0F 00 01 FF 00 00 2 A
+T 2B 00 00 00 4 0F 00 01 FF 00 00 2 A
+T 6B 00 00 00 4 0F 00 01 FF 00 00 2 A
+# a write to the full Output register holds the CPU; PCLK steps the handshake
+T 27 1A 00 00 4 0F 00 01 FF 00 00 2 A
+T 47 02 00 00 4 0F 00 01 FF 00 00 0 A
+T C7 02 00 00 4 0F 00 01 FF 00 00 0 A
+T 47 02 00 00 0 0F 00 01 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 01 FF 00 00 A A
+T 2B 00 00 00 4 0F 00 01 FF 00 00 A A
+T 6B 00 00 00 4 07 00 01 FF 00 00 A A
+T 37 10 00 00 4 07 00 01 FF 00 00 A A
+T 57 00 00 00 4 17 68 01 FF 00 00 A A
+T 6B 00 00 00 4 07 00 01 FF 00 00 A A
+T 27 10 00 00 4 07 00 01 FF 00 00 A A
+T 47 A0 00 00 4 07 00 01 FF 00 00 A A
+T 6B 00 00 00 4 07 00 01 FF 00 00 A A
+T 2B 00 00 00 4 07 00 01 FF 00 00 A A
+T 6B 00 00 00 4 0F 00 02 FF 00 00 2 A
+F TICKS 54
+F REAL 54
+F MIRRORED 0
+F COINCIDENT 0
+END
