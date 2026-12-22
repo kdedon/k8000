@@ -117,6 +117,7 @@ module z8030_scc_channel (
   logic [7:0]  sd_rx_raw;            // last 8 line bits, newest in D7
   logic [3:0]  sd_rx_ones, sd_rx_nb, sd_rx_cnt;
   logic [31:14] sd_rx_hist;          // received bits, newest in D31
+  logic        sd_rx_h13;            // ... and the bit below D14
   logic [15:0] sd_rx_crc;
   logic [3:1]  sd_residue;           // RR1 D3:D1
   // Byte sync
@@ -263,6 +264,7 @@ module z8030_scc_channel (
   logic [6:0]  cm_end, cm_half;       // sub count bits that mark a full or half bit
   logic [3:0]  tx_bits;
   logic [7:0]  tx_mask;
+  logic        tx_pbit;              // parity of the buffered character (sync modes)
   logic [2:0]  cmd;
   logic        auto_en, dcd_off;
   logic        rx_edge, rx_par;
@@ -281,6 +283,8 @@ module z8030_scc_channel (
   logic        n_sd_hunt, n_sd_in_frame, n_sd_rx_chars, n_hunt_latch;
   logic [3:0]  n_sd_rx_ones, n_sd_rx_nb, n_sd_rx_cnt;
   logic [31:14] n_sd_rx_hist;
+  logic        n_sd_rx_h13, sd_par_err;
+  logic [3:0]  sd_n;
   logic        sd_out, sd_b, sd_del, sd_done;
   logic        sd_mode, bs_mode, bs_ext, bs_load, n_sd_tx_crc_on, n_sd_crc_on;
   logic        n_sd_strip_prev, n_sd_sync_out, n_sync_pin;
@@ -310,12 +314,13 @@ module z8030_scc_channel (
   endfunction
 
   // A character snapshot: the newest assembled bit lands in D(n-1),
-  // later line bits above it.
-  function automatic logic [7:0] sd_snap(input logic [24:14] h, input logic [3:0] n);
+  // later line bits above it. Nine bits (8 and parity) keep the first 8.
+  function automatic logic [7:0] sd_snap(input logic [24:13] h, input logic [3:0] n);
     case (n)
       4'd5:    sd_snap = h[24:17];
       4'd6:    sd_snap = h[23:16];
       4'd7:    sd_snap = h[22:15];
+      4'd9:    sd_snap = h[20:13];
       default: sd_snap = h[21:14];
     endcase
   endfunction
@@ -350,7 +355,8 @@ module z8030_scc_channel (
     n_sd_hunt = sd_hunt; n_sd_in_frame = sd_in_frame; n_sd_rx_chars = sd_rx_chars;
     n_hunt_latch = hunt_latch; n_sd_rx_raw = sd_rx_raw; n_sd_rx_ones = sd_rx_ones;
     n_sd_rx_nb = sd_rx_nb; n_sd_rx_cnt = sd_rx_cnt; n_sd_rx_hist = sd_rx_hist;
-    n_sd_rx_crc = sd_rx_crc; n_sd_residue = sd_residue;
+    n_sd_rx_crc = sd_rx_crc; n_sd_residue = sd_residue; n_sd_rx_h13 = sd_rx_h13;
+    sd_par_err = 1'b0; sd_n = 4'd8; tx_pbit = 1'b0;
     n_sd_tx_crc_on = sd_tx_crc_on; n_sd_rx_pend = sd_rx_pend; n_sd_crc_on = sd_crc_on;
     n_sd_strip_prev = sd_strip_prev; n_sd_sync_out = sd_sync_out; n_sync_pin = sync_pin;
     n_lp_on = lp_on; n_lp_send = lp_send; n_lp_poll = lp_poll; n_lp_bit = lp_bit;
@@ -437,7 +443,7 @@ module z8030_scc_channel (
       n_sd_tx_sr = '0; n_sd_tx_n = '0; n_sd_tx_kind = '0; n_sd_tx_ones = '0;
       n_sd_tx_crc = '0; n_sd_tx_pipe = 8'h3F; n_sd_hunt = 1'b1; n_sd_in_frame = 1'b0;
       n_sd_rx_chars = 1'b0; n_sd_rx_raw = '0; n_sd_rx_ones = '0; n_sd_rx_nb = '0;
-      n_sd_rx_cnt = '0; n_sd_rx_hist = '0; n_sd_rx_crc = '0; n_sd_residue = 3'b011;
+      n_sd_rx_cnt = '0; n_sd_rx_hist = '0; n_sd_rx_h13 = 1'b0; n_sd_rx_crc = '0; n_sd_residue = 3'b011;
       n_sd_tx_crc_on = 1'b0; n_sd_rx_pend = '0; n_sd_crc_on = 1'b0;
       n_sd_strip_prev = 1'b0; n_sd_sync_out = 1'b0;
       n_lp_on = 1'b0; n_lp_send = 1'b0; n_lp_poll = 1'b0; n_lp_bit = 1'b1;
@@ -686,6 +692,7 @@ module z8030_scc_channel (
         default: tx_bits = 4'd8;
       endcase
       tx_mask = 8'hFF >> (4'd8 - tx_bits);
+      tx_pbit = ^(n_tx_buf & tx_mask) ^ ~n_wr[4][1];
 
       // 1.5 stop bits end on a half bit; x1 has no half bit and sends 1.
       tx_two_stop  = n_wr[4][3:2] == 2'b11 || (n_wr[4][3:2] == 2'b10 && !x1);
@@ -729,6 +736,10 @@ module z8030_scc_channel (
           else if (!tx_en) ;
           else if (!n_tx_buf_empty) begin
             n_sd_tx_sr = {8'h00, n_tx_buf}; n_sd_tx_n = {1'b0, tx_bits}; n_sd_tx_kind = 2'd1;
+            // Parity follows the data through the zero inserter and the CRC.
+            if (n_wr[4][0]) begin
+              n_sd_tx_sr[tx_bits] = tx_pbit; n_sd_tx_n = n_sd_tx_n + 5'd1;
+            end
             n_tx_buf_empty = 1'b1; n_tx_ip = 1'b1;
           end else if (!n_tx_underrun_eom) begin
             // No CRC without Tx CRC Enable at the underrun (WR5 D0).
@@ -771,8 +782,7 @@ module z8030_scc_channel (
           else if (!n_tx_buf_empty) begin
             n_sd_tx_sr = {8'h00, n_tx_buf & tx_mask}; n_sd_tx_n = {1'b0, tx_bits}; n_sd_tx_kind = 2'd1;
             if (n_wr[4][0]) begin
-              n_sd_tx_sr[tx_bits] = ^(n_tx_buf & tx_mask) ^ ~n_wr[4][1];
-              n_sd_tx_n = n_sd_tx_n + 5'd1;
+              n_sd_tx_sr[tx_bits] = tx_pbit; n_sd_tx_n = n_sd_tx_n + 5'd1;
             end
             n_sd_tx_crc_on = n_wr[5][0];
             n_tx_buf_empty = 1'b1; n_tx_ip = 1'b1;
@@ -980,14 +990,19 @@ module z8030_scc_channel (
               n_lp_send = n_lp_poll && n_wr[10][4]; n_lp_conv = n_lp_send; n_lp_poll = 1'b0;
             end else if (n_lp_on && n_sd_rx_raw == n_wr[7]) n_lp_poll = 1'b1;
           end
+          // A parity bit is assembled after the data.
+          sd_n = rx_bits + {3'd0, n_wr[4][0]};
           if (n_sd_in_frame && !sd_del) begin
+            n_sd_rx_h13 = n_sd_rx_hist[14];
             n_sd_rx_hist = {sd_b, n_sd_rx_hist[31:15]};
             if (n_sd_rx_nb < 4'd11) n_sd_rx_nb = n_sd_rx_nb + 4'd1;
             rx_crc_go = n_sd_rx_nb > 4'd8; rx_crc_b = n_sd_rx_hist[23];
             if (n_sd_rx_nb > 4'd10) begin
               n_sd_rx_cnt = n_sd_rx_cnt + 4'd1;
-              if (n_sd_rx_cnt == rx_bits) begin
-                sd_done = 1'b1; sd_char = sd_snap(n_sd_rx_hist[24:14], rx_bits); n_sd_rx_cnt = 4'd0;
+              if (n_sd_rx_cnt == sd_n) begin
+                sd_done = 1'b1; sd_char = sd_snap({n_sd_rx_hist[24:14], n_sd_rx_h13}, sd_n); n_sd_rx_cnt = 4'd0;
+                sd_par_err = n_wr[4][0] &&
+                             (^({n_sd_rx_hist[21:14], n_sd_rx_h13} & (9'h1FF << (4'd9 - sd_n))) ^ n_wr[4][1]) == 1'b0;
               end
             end
           end
@@ -997,7 +1012,7 @@ module z8030_scc_channel (
               if (n_wr[15][4]) `SCC_EXT_RAISE
             end else if (n_sd_in_frame && n_sd_rx_nb > 4'd10 && (n_sd_rx_chars || !n_wr[3][2])) begin
               // End of Frame; RR1 D3..D1 hold the residue count bit-reversed.
-              if (!sd_done) sd_char = sd_snap(n_sd_rx_hist[24:14], rx_bits);
+              if (!sd_done) sd_char = sd_snap({n_sd_rx_hist[24:14], n_sd_rx_h13}, sd_n);
               n_sd_residue = {n_sd_rx_cnt[0], n_sd_rx_cnt[1], n_sd_rx_cnt[2]};
               rx_push = 1'b1; rx_data = sd_char; rx_err = 4'h8; rx_crc_chk = 1'b1;
             end
@@ -1010,7 +1025,7 @@ module z8030_scc_channel (
               n_sd_in_frame = 1'b0;
             else begin
               n_sd_rx_chars = 1'b1;
-              rx_push = 1'b1; rx_data = sd_char; rx_err = 4'h0; rx_crc_chk = 1'b1;
+              rx_push = 1'b1; rx_data = sd_char; rx_err = {3'd0, sd_par_err}; rx_crc_chk = 1'b1;
             end
           end
         end
@@ -1235,7 +1250,7 @@ module z8030_scc_channel (
     sd_hunt <= n_sd_hunt; sd_in_frame <= n_sd_in_frame; sd_rx_chars <= n_sd_rx_chars;
     hunt_latch <= n_hunt_latch; sd_rx_raw <= n_sd_rx_raw; sd_rx_ones <= n_sd_rx_ones;
     sd_rx_nb <= n_sd_rx_nb; sd_rx_cnt <= n_sd_rx_cnt; sd_rx_hist <= n_sd_rx_hist;
-    sd_rx_crc <= n_sd_rx_crc; sd_residue <= n_sd_residue;
+    sd_rx_crc <= n_sd_rx_crc; sd_residue <= n_sd_residue; sd_rx_h13 <= n_sd_rx_h13;
     sd_tx_crc_on <= n_sd_tx_crc_on; sd_rx_pend <= n_sd_rx_pend; sd_crc_on <= n_sd_crc_on;
     sd_strip_prev <= n_sd_strip_prev; sd_sync_out <= n_sd_sync_out; sync_pin <= n_sync_pin;
     lp_on <= n_lp_on; lp_send <= n_lp_send; lp_poll <= n_lp_poll; lp_bit <= n_lp_bit;

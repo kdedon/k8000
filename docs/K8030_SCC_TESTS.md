@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (195 files from 118 tests); make fragment
+`vectors/k8030_scc/*.vec` (197 files from 120 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -141,10 +141,11 @@ vector, except the controls named, fails on the RTL before its change.
   A_HuntLatch of ten async vectors whose latch closes with /SYNC High,
   1 to 0; in TestSyncRxExternal, whose /SYNC A falls at the first record
   while A is still async, the final A_ExtIP and A_ExtLatchClosed, 0 to 1.
+* Parity in SDLC (row 31): TestPins_SDLCParityRx, TestPins_SDLCParityTx.
 
 ## What is covered
 
-195 files from 118 tests, all PASS. 142 are pure pin vectors (`F POKES
+197 files from 120 tests, all PASS. 144 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -159,7 +160,7 @@ alone is 40, one per phase offset).
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3) |
 | async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx |
-| SDLC and SDLC Loop | TestSDLC* (34 files) |
+| SDLC and SDLC Loop | TestSDLC* (34 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx |
 | monosync, bisync, external sync | TestSync* (22 files) |
 | DPLL, NRZI, FM | TestDPLL*, TestEncode* (16 files) |
 
@@ -249,12 +250,13 @@ source is silent; the reading taken is stated.
 | 28 | Zero Count (RR0 D1, WR15 D1) | TM PDF p.42 (printed 4-7): "set when the counter ... reaches a count of 0 and is reset when the counter is reloaded"; UM010901 PDF p.311 (printed 7-6) Q&A: active "approximately two PCLK time periods"; against: TM PDF p.69 (printed 6-4): "for the clock cycle with a zero count, the zero count signal goes active"; same page: "While the baud rate generator is disabled the state of the zero count signal is held. This signal is forced active by a hardware reset"; TM PDF p.95 (printed 7-20) RR0 D1; TM PDF p.93 (printed 7-18) WR15 D1; UM010901 PDF p.51 (printed 2-32) 2.4.9.4: "While the Zero count IE bit in WR15 is reset, this bit is forced to 0" | INFERRED (the window) | Zero Count is set from the BRG clock that brings the count to 0 until the clock that reloads it: two BRG clocks here (with a time constant of 0, the clock after each load). Held while the BRG is off, set by a hardware reset. RR0 D1 reads it gated by WR15 D1, never latched; its setting with WR15 D1 closes the ext/status latches. Not built: the interrupt after Reset Ext/Status for a Zero Count that came while another was pending. TestPins_ZeroCount, TestPins_ZeroCountIEOff; TestPins_ReadRegisterImages expectations edited |
 | 29 | RR0 D4 in External Sync | TM PDF p.94 (printed 7-19) RR0 D4: "A High on the SYNC pin holds the Sync/Hunt bit in the reset condition"; UM010901 PDF p.129 (printed 5-22) the same | SPEC | D4 reads 1 while /SYNC is Low, 0 while High; both edges close the ext/status latch with WR15 D4. TestSyncRxExternal edited |
 | 30 | /SYNC input in async | TM PDF p.94 (printed 7-19) RR0 D4: "In Asynchronous mode, the operation of this bit is identical to that of the CTS status bit, except that this bit reports the state of the SYNC pin"; TM PDF p.42 (printed 4-7): "latching on both input transitions. The same is true of External Sync mode. However, if the crystal oscillator is enabled while in Asynchronous mode this bit will be forced to 0 and the latches will not be closed. Selecting the crystal option in External Sync mode is illegal, but the result will be the same"; TM PDF p.14 (printed 1-5); UM010901 PDF p.129 (printed 5-22) | SPEC (External Sync with the crystal, sampler restart: INFERRED) | D4 reads 1 while /SYNC is Low; both edges close the ext/status latch with WR15 D4, which holds the value (a one-PCLK pulse is kept). WR11 D7 forces D4 to 0 and closes nothing, in External Sync too (p.4-7 over p.7-19's "had no effect"). A channel or hardware reset restarts the /SYNC sampler, so no edge is seen. Known limits: the odd-transition re-close is not built; a /SYNC and a /CTS edge in the same PCLK close the latch on the new /SYNC and the old /CTS, and the /CTS change is never reported. TestPins_SyncInputAsync; TestSyncRxExternal and ten async vectors edited |
+| 31 | Parity in SDLC | TM PDF p.62 (printed 5-13) 5.3.2: "An additional bit, carrying parity information, may be automatically appended to every transmitted character ... This bit is sent in addition to the number of bits specified in WR4 or by the data format"; TM PDF p.59 (printed 5-10) 5.3.1: parity "selected by setting bit D6 [D0] of WR4 ... This also enables parity in the transmitter"; UM010901 PDF p.94, p.98 (printed 4-19, 4-23) the same, D0 for transmit | INFERRED (order, CRC, receive load) | the parity bit follows the character's bits, LSB first, through the zero inserter, and the CRC covers it on both sides. The receiver assembles the character and its parity bit; RR1 D4 and the special condition follow WR4 D1 and WR1 D2 as in async. A parity bit that fits sits above the data; with 8 bits it is dropped. The closing flag's character is not checked; the residue code counts the parity bit as a character bit. TestPins_SDLCParityRx, TestPins_SDLCParityTx |
 
 ## Known gaps
 
-* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30 INFERRED in whole or part.
+* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28, 30 and 31 INFERRED in whole or part.
 * Not built: SDLC Loop in FM, the sync-mode loop (WR10 D1 outside SDLC),
-  /SYNC as an output in SDLC, parity in SDLC, the re-close after an odd
+  /SYNC as an output in SDLC, the re-close after an odd
   number of /DCD, /CTS or /SYNC transitions,
   the DTR/REQ request and the /W//REQ pins.
 * Local Loopback and Auto Echo are vectored in async x16 only: no sync,
