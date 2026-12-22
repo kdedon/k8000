@@ -1965,7 +1965,7 @@ F A_TxBitCount 0
 F A_TxSubCount 0
 F A_TxStopBit 0
 F A_TxBreak 0
-F A_TxIP 1
+F A_TxIP 0
 F A_RxIntNextChar 1
 F A_RxIntForced 0
 F A_RxLocked 0

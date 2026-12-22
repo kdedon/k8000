@@ -57,7 +57,7 @@ module z8030_scc_channel (
   output logic [2:0]  wreq_mode,     // WR1 D7:D5, the /W//REQ function
   output logic        req_tx,        // transmit request: buffer empty, not ending a CRC
   output logic        req_rx,        // receive request: a character at the exit, not locked
-  output logic        tbe,           // RR0 D2
+  output logic        tbe,           // the transmit buffer is empty
   output logic        rx_any         // RR0 D0
 );
   /*verilator inline_module*/
@@ -97,6 +97,7 @@ module z8030_scc_channel (
   logic [1:0]  tx_stop_bit;
   logic        tx_ip;
   logic        crc_end;              // the flag or sync after a CRC loaded this PCLK
+  logic [1:0]  tbe_hold;             // RR0 D2 held 0: loads left of a CRC (1) or abort and flag (2)
   logic        rx_int_next_char;
   logic        rx_int_forced;
   logic        rx_lock;              // a special character read holds the FIFO exit
@@ -189,7 +190,8 @@ module z8030_scc_channel (
 
   always_comb begin
     case (rd_reg)
-      4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty, zc_rr0, rx_avail};
+      4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty & (tbe_hold == 2'd0),
+                          zc_rr0, rx_avail};
       4'd1:    rd_data = {rx_vis_err, sdlc ? sd_residue : 3'b011, tx_all_sent | sync_mode};
       4'd8:    rd_data = rx_avail ? rx_fifo_data[0] : 8'h00;
       // The missing-clock bits read 0 in NRZI.
@@ -226,6 +228,7 @@ module z8030_scc_channel (
   logic [7:0]  n_wr [16];
   logic [7:0]  n_tx_buf, n_tx_shift;
   logic        n_tx_buf_empty, n_tx_all_sent, n_tx_underrun_eom, n_tx_ip, n_txd, n_crc_end;
+  logic [1:0]  n_tbe_hold;
   tx_state_e   n_tx_state;
   logic [3:0]  n_tx_bit_count;
   logic [6:0]  n_tx_sub_count;
@@ -360,6 +363,15 @@ module z8030_scc_channel (
     `SCC_EXT_RAISE \
   end
 
+  // A character boundary ends one step of the TBE hold; the last step,
+  // the end of the 16 bits, sets Tx IP, the transmitter enabled or not.
+`define SCC_TBE_STEP begin \
+    if (n_tbe_hold != 2'd0) begin \
+      n_tx_ip = n_tx_ip | (n_tbe_hold == 2'd1); \
+      n_tbe_hold = n_tbe_hold - 2'd1; \
+    end \
+  end
+
   // Close the ext/status latch over the values of this moment.
 `define SCC_EXT_RAISE begin \
     n_ext_ip = 1'b1; \
@@ -394,6 +406,7 @@ module z8030_scc_channel (
     n_tx_buf = tx_buf; n_tx_shift = tx_shift;
     n_tx_buf_empty = tx_buf_empty; n_tx_all_sent = tx_all_sent;
     n_tx_underrun_eom = tx_underrun_eom; n_tx_ip = tx_ip; n_txd = txd_q; n_crc_end = crc_end;
+    n_tbe_hold = tbe_hold;
     n_tx_state = tx_state; n_tx_bit_count = tx_bit_count;
     n_tx_sub_count = tx_sub_count; n_tx_stop_bit = tx_stop_bit;
     n_baud_counter = baud_counter; n_brg_out = brg_out; n_brg_reload = brg_reload; n_brg_zc = brg_zc;
@@ -443,6 +456,7 @@ module z8030_scc_channel (
       end
       n_rts_hold = 1'b0;
       n_tx_buf = 8'h00; n_tx_buf_empty = 1'b1; n_tx_all_sent = 1'b1; n_tx_ip = 1'b0; n_crc_end = 1'b0;
+      n_tbe_hold = 2'd0;
       n_tx_underrun_eom = 1'b1;
       n_ext_ip = 1'b0; n_ext_latch_closed = 1'b0;
       // A channel reset leaves the BRG running; a hardware reset stops it
@@ -512,7 +526,7 @@ module z8030_scc_channel (
               if (sdlc) begin
                 n_sd_tx_sr = 16'h00FF; n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0; n_sd_tx_ones = 3'd0;
               end
-              n_tx_buf_empty = 1'b1;
+              n_tx_buf_empty = 1'b1; n_tbe_hold = 2'd0;
               if (!n_tx_underrun_eom) begin
                 n_tx_underrun_eom = 1'b1;
                 if (n_wr[15][6]) `SCC_EXT_RAISE
@@ -718,6 +732,7 @@ module z8030_scc_channel (
       sd_mode = is_sdlc(n_wr[4][5:2]);
       bs_mode = is_bsync(n_wr[4][5:2]);
       bs_ext  = is_ext_sync(n_wr[4][5:2]);
+      if (!sd_mode && !bs_mode) n_tbe_hold = 2'd0;
 
       // Loop Mode: TxD repeats RxD while the transmitter parks a flag at
       // the end of the zero inserter. Taking the loop sends one 0 (the
@@ -756,6 +771,7 @@ module z8030_scc_channel (
       end else if (tx_edge && sd_mode) begin
         if (n_lp_drain != 3'd0) n_lp_drain = n_lp_drain - 3'd1;
         else if (n_sd_tx_n == 5'd0) begin
+          `SCC_TBE_STEP
           if (lp_loop && (!tx_en || n_sd_tx_kind == 2'd0 && !n_wr[10][4])) n_lp_drain = 3'd5;
           else if (!tx_en) ;
           else if (!n_tx_buf_empty) begin
@@ -764,15 +780,18 @@ module z8030_scc_channel (
             if (n_wr[4][0]) begin
               n_sd_tx_sr[tx_bits] = tx_pbit; n_sd_tx_n = n_sd_tx_n + 5'd1;
             end
-            n_tx_buf_empty = 1'b1; n_tx_ip = 1'b1;
+            n_tx_buf_empty = 1'b1; n_tx_ip = 1'b1; n_tbe_hold = 2'd0;
           end else if (!n_tx_underrun_eom) begin
             // No CRC without Tx CRC Enable at the underrun (WR5 D0).
-            // Loop mode ignores WR10 D3:D2.
+            // Loop mode ignores WR10 D3:D2. TBE reads 0, and Tx IP clears,
+            // from the CRC, or the abort, until the flag after it loads.
             if (n_wr[10][2] && !lp_loop || !n_wr[5][0]) begin
               n_sd_tx_sr = {8'h00, (n_wr[10][3:2] != 2'd0 && !lp_loop) ? 8'hFF : n_wr[7]};
               n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0;
+              if (n_wr[10][2] && !lp_loop) begin n_tbe_hold = 2'd2; n_tx_ip = 1'b0; end
             end else begin
-              n_sd_tx_sr = ~n_sd_tx_crc; n_sd_tx_n = 5'd16; n_sd_tx_kind = 2'd2;
+              n_sd_tx_sr = ~n_sd_tx_crc; n_sd_tx_n = 5'd16; n_sd_tx_kind = 2'd2; n_tbe_hold = 2'd1;
+              n_tx_ip = 1'b0;
             end
             n_tx_underrun_eom = 1'b1;
             if (n_wr[15][6]) `SCC_EXT_RAISE
@@ -804,6 +823,7 @@ module z8030_scc_channel (
       if (tx_edge && bs_mode) begin
         if (bs_hold && !bs_ext) n_sd_tx_n = 5'd0;
         else if (n_sd_tx_n == 5'd0) begin
+          `SCC_TBE_STEP
           if (!tx_en) ;
           else if (!n_tx_buf_empty) begin
             n_sd_tx_sr = {8'h00, n_tx_buf & tx_mask}; n_sd_tx_n = {1'b0, tx_bits}; n_sd_tx_kind = 2'd1;
@@ -811,9 +831,10 @@ module z8030_scc_channel (
               n_sd_tx_sr[tx_bits] = tx_pbit; n_sd_tx_n = n_sd_tx_n + 5'd1;
             end
             n_sd_tx_crc_on = n_wr[5][0];
-            n_tx_buf_empty = 1'b1; n_tx_ip = 1'b1;
+            n_tx_buf_empty = 1'b1; n_tx_ip = 1'b1; n_tbe_hold = 2'd0;
           end else if (!n_tx_underrun_eom && n_wr[5][0]) begin
-            n_sd_tx_sr = n_sd_tx_crc; n_sd_tx_n = 5'd16; n_sd_tx_kind = 2'd2;
+            n_sd_tx_sr = n_sd_tx_crc; n_sd_tx_n = 5'd16; n_sd_tx_kind = 2'd2; n_tbe_hold = 2'd1;
+            n_tx_ip = 1'b0;
             n_tx_underrun_eom = 1'b1;
             if (n_wr[15][6]) `SCC_EXT_RAISE
           end else begin
@@ -1259,6 +1280,7 @@ module z8030_scc_channel (
     tx_buf <= n_tx_buf; tx_shift <= n_tx_shift;
     tx_buf_empty <= n_tx_buf_empty; tx_all_sent <= n_tx_all_sent;
     tx_underrun_eom <= n_tx_underrun_eom; tx_ip <= n_tx_ip; txd_q <= n_txd; crc_end <= n_crc_end;
+    tbe_hold <= n_tbe_hold;
     tx_state <= n_tx_state; tx_bit_count <= n_tx_bit_count;
     tx_sub_count <= n_tx_sub_count; tx_stop_bit <= n_tx_stop_bit;
     baud_counter <= n_baud_counter; brg_out <= n_brg_out; brg_reload <= n_brg_reload; brg_zc <= n_brg_zc;
@@ -1344,6 +1366,7 @@ module z8030_scc_channel (
 `undef SCC_HUNT
 `undef SCC_EXT_RAISE
 `undef SCC_BRK_RAISE
+`undef SCC_TBE_STEP
 
 endmodule
 
