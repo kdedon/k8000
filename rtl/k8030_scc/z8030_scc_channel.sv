@@ -51,7 +51,7 @@ module z8030_scc_channel (
   output logic [3:0]  int_req,       // {Rx fires, Rx is special, Tx, Ext/Status} for /INT
   output logic        rts_n,         // WR5 D1, held Low under Auto Enables until sent
   output logic        dtr_n,         // WR5 D7, or the transmit request (WR14 D2)
-  output logic        trxc_drive,    // WR11 D2
+  output logic        trxc_drive,    // WR11 D2, unless /TRxC is a clock source
   output logic        sync_drive_o,  // /SYNC is an output (monosync, bisync, SDLC)
   output logic        sync_low_o,    // ... and is Low: a sync match or flag
   output logic [2:0]  wreq_mode,     // WR1 D7:D5, the /W//REQ function
@@ -192,7 +192,8 @@ module z8030_scc_channel (
       4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty, zc_rr0, rx_avail};
       4'd1:    rd_data = {rx_vis_err, sdlc ? sd_residue : 3'b011, tx_all_sent | sync_mode};
       4'd8:    rd_data = rx_avail ? rx_fifo_data[0] : 8'h00;
-      4'd10:   rd_data = {dp_miss1, dp_miss2, 1'b0, lp_send, 2'd0, lp_on & ~wr[4][4], 1'b0};
+      // The missing-clock bits read 0 in NRZI.
+      4'd10:   rd_data = {dp_miss1 & dp_fm, dp_miss2 & dp_fm, 1'b0, lp_send, 2'd0, lp_on & ~wr[4][4], 1'b0};
       4'd12:   rd_data = wr[12];
       4'd13:   rd_data = wr[13];
       4'd15:   rd_data = wr[15] & 8'hFA;
@@ -672,7 +673,8 @@ module z8030_scc_channel (
       endcase
 
       // TRxC as an output echoes the BRG square wave (High for the first
-      // TC+2 counts), the transmit clock, or the DPLL's receive output.
+      // TC+2 counts), the transmit clock, the DPLL's receive output, or the
+      // crystal oscillator (/RTxC), High with the oscillator off.
       if (n_wr[11][2]) begin
         case (n_wr[11][1:0])
           2'd3: n_trxc_out_lvl = n_dp_rxo;
@@ -683,7 +685,7 @@ module z8030_scc_channel (
                   2'd2:    n_trxc_out_lvl = brg_lvl;
                   default: n_trxc_out_lvl = n_dp_txo;
                 endcase
-          default: ;
+          default: n_trxc_out_lvl = !n_wr[11][7] || rxc_in;
         endcase
       end
 
@@ -1330,7 +1332,8 @@ module z8030_scc_channel (
   logic dtr_req_hi;
   assign dtr_req_hi     = ~tx_buf_empty & (wr8_age >= 3'd3) | wr8_age == 3'd3 | wr8_age == 3'd4;
   assign dtr_n          = wr[14][2] ? dtr_req_hi | crc_end : ~wr[5][7];
-  assign trxc_drive     = wr[11][2];
+  // An input while it clocks the receiver or transmitter.
+  assign trxc_drive     = wr[11][2] & (wr[11][6:5] != 2'd1) & (wr[11][4:3] != 2'd1);
   assign wreq_mode      = wr[1][7:5];
   assign req_tx         = tx_buf_empty & ~crc_end;
   assign req_rx         = rx_avail & ~rx_lock;
