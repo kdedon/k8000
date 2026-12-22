@@ -524,7 +524,8 @@ module z8036_cio (
       if (regs[i == 3'd1 ? REG_PAMOD : REG_PBMOD][2:1] == 2'd3) begin
         for (int b = 0; b < 8; b++) if (mb[b]) code = 3'(b);
       end else if (!cs[CS_ERR]) begin
-        code = {hs_on[i == 3'd3] && hs[i == 3'd3].ore, hs_on[i == 3'd3] && hs[i == 3'd3].irf, cs[1]};
+        code = regs[i == 3'd1 ? REG_PAMOD : REG_PBMOD][7:6] == 2'd0 ? {2'b10, cs[1]}
+             : {hs[i == 3'd3].ore, hs[i == 3'd3].irf, cs[1]};
       end
       return vis ? {iv[7:4], code, iv[0]} : iv;
     end else begin
@@ -798,12 +799,13 @@ module z8036_cio (
     if (in_reset)
       rd_data = (cyc_reg == REG_MICR) ? 8'h01 : 8'h00;
     else if (cyc_reg == REG_PACS || cyc_reg == REG_PBCS)
-      // ORE and IRF: handshake only. An /AS rise in this sample has
-      // already updated PMF and IP.
-      rd_data = hs_on[cyc_reg[0]]
+      // A bit port reads ORE 1, or 0 in OR-PEV mode, and IRF 0. An /AS
+      // rise in this sample has already updated PMF and IP.
+      rd_data = regs[REG_PAMOD + 6'({cyc_reg[0], 3'b000})][7:6] != 2'd0
               ? {reg_cur[7:6], hs_as[cyc_reg[0]].ip, reg_cur[4], hs_as[cyc_reg[0]].ore,
                  hs_as[cyc_reg[0]].irf, hs_as[cyc_reg[0]].pmf, reg_cur[0]}
-              : {reg_cur[7:6], reg_cur[CS_IP] | pm_ip_set[cyc_reg[0]], reg_cur[4], 2'b00,
+              : {reg_cur[7:6], reg_cur[CS_IP] | pm_ip_set[cyc_reg[0]], reg_cur[4],
+                 regs[REG_PAMOD + 6'({cyc_reg[0], 3'b000})][2:1] != 2'd3, 1'b0,
                  pm_pmf_nx[cyc_reg[0]], reg_cur[0]};
     else if (ct_reg)
       rd_data = {reg_cur[7:2], 1'b0, ct_cip[ct_idx]};
