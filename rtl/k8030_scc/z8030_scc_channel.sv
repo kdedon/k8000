@@ -178,7 +178,7 @@ module z8030_scc_channel (
       4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty, zc_rr0, rx_avail};
       4'd1:    rd_data = {rx_vis_err, sdlc ? sd_residue : 3'b011, tx_all_sent | sync_mode};
       4'd8:    rd_data = rx_avail ? rx_fifo_data[0] : 8'h00;
-      4'd10:   rd_data = {dp_miss1, dp_miss2, 1'b0, lp_send, 2'd0, lp_on, 1'b0};
+      4'd10:   rd_data = {dp_miss1, dp_miss2, 1'b0, lp_send, 2'd0, lp_on & ~wr[4][4], 1'b0};
       4'd12:   rd_data = wr[12];
       4'd13:   rd_data = wr[13];
       4'd15:   rd_data = wr[15] & 8'hFA;
@@ -289,7 +289,7 @@ module z8030_scc_channel (
   logic        sd_mode, bs_mode, bs_ext, bs_load, n_sd_tx_crc_on, n_sd_crc_on;
   logic        n_sd_strip_prev, n_sd_sync_out, n_sync_pin;
   logic [1:0]  n_sd_rx_pend;
-  logic        n_lp_on, n_lp_send, n_lp_poll, n_lp_bit, n_lp_conv, lp_loop, lp_rep, sd_cut;
+  logic        n_lp_on, n_lp_send, n_lp_poll, n_lp_bit, n_lp_conv, lp_loop, lp_rep, sd_cut, bs_hold;
   logic [2:0]  n_lp_drain;
   logic [15:0] sd_fill;
   logic [3:0]  sd_slot;
@@ -361,7 +361,7 @@ module z8030_scc_channel (
     n_sd_strip_prev = sd_strip_prev; n_sd_sync_out = sd_sync_out; n_sync_pin = sync_pin;
     n_lp_on = lp_on; n_lp_send = lp_send; n_lp_poll = lp_poll; n_lp_bit = lp_bit;
     n_lp_conv = lp_conv; n_lp_drain = lp_drain; lp_loop = 1'b0; lp_rep = 1'b0;
-    sd_cut = 1'b0; sd_fill = 16'h0000; sd_slot = 4'd0;
+    sd_cut = 1'b0; sd_fill = 16'h0000; sd_slot = 4'd0; bs_hold = 1'b0;
     bs_mode = 1'b0; bs_ext = 1'b0; bs_load = 1'b0; bs_n = 4'd8; bs_w = 4'd8;
     bs_win = 9'h000; bs_par_err = 1'b0;
     sd_out = 1'b1; sd_b = 1'b1; sd_del = 1'b0; sd_done = 1'b0; sd_char = 8'h00;
@@ -707,11 +707,18 @@ module z8030_scc_channel (
       // EOP's last 1), then the parked flag; a flag leaving without Go
       // Active On Poll, or a disabled transmitter, hands TxD back once
       // the inserter clears.
-      // Leaving SDLC drops the loop.
+      // Leaving SDLC drops the loop. In monosync and bisync Loop Mode holds
+      // TxD marking until a sync match (lp_poll, with Go Active On Poll)
+      // and the receiver's next character boundary put the transmitter on
+      // (lp_on), for as long as Loop Mode and Tx Enable stay set.
       if (!sd_mode) begin
-        n_lp_on = 1'b0; n_lp_send = 1'b0; n_lp_poll = 1'b0; n_lp_conv = 1'b0; n_lp_drain = 3'd0;
+        n_lp_send = 1'b0; n_lp_conv = 1'b0; n_lp_drain = 3'd0;
+        if (!(bs_mode && !bs_ext && n_wr[10][1] && n_wr[5][3])) begin
+          n_lp_on = 1'b0; n_lp_poll = 1'b0;
+        end
       end
       lp_loop = sd_mode && (n_wr[10][1] || n_lp_on);
+      bs_hold = n_wr[10][1] && !n_lp_on;
       // The CRC's bit times while Tx Enable is clear carry the flag or
       // the sync pattern, repeated over 16 bits.
       if (sd_mode)                    sd_fill = {n_wr[7], n_wr[7]};
@@ -777,7 +784,8 @@ module z8030_scc_channel (
       // Byte sync transmit: buffered data (and parity), else on underrun
       // with the latch reset the CRC, else the sync pattern.
       if (tx_edge && bs_mode) begin
-        if (n_sd_tx_n == 5'd0) begin
+        if (bs_hold && !bs_ext) n_sd_tx_n = 5'd0;
+        else if (n_sd_tx_n == 5'd0) begin
           if (!tx_en) ;
           else if (!n_tx_buf_empty) begin
             n_sd_tx_sr = {8'h00, n_tx_buf & tx_mask}; n_sd_tx_n = {1'b0, tx_bits}; n_sd_tx_kind = 2'd1;
@@ -1053,6 +1061,7 @@ module z8030_scc_channel (
             end else if (n_sd_sync_out) begin
               n_sd_hunt = 1'b0;
               if (n_wr[15][4]) `SCC_EXT_RAISE
+              if (bs_hold && n_wr[10][4]) n_lp_poll = 1'b1;
             end
           end else begin
             rx_crc_go = n_sd_crc_on; rx_crc_b = n_sd_rx_hist[15];
@@ -1065,6 +1074,10 @@ module z8030_scc_channel (
             n_sd_rx_cnt = n_sd_rx_cnt + 4'd1;
             if (n_sd_rx_cnt >= bs_n) begin
               n_sd_rx_cnt = 4'd0;
+              // The transmitter goes on at this boundary; Send Break clears.
+              if (n_lp_poll) begin
+                n_lp_on = 1'b1; n_lp_poll = 1'b0; n_wr[5][4] = 1'b0;
+              end
               n_sd_rx_pend = 2'(bs_w - bs_n);
               if (n_sd_rx_pend == 2'd0) bs_load = 1'b1;
             end
