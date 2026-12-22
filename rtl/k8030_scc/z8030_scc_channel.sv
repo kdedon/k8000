@@ -310,6 +310,7 @@ module z8030_scc_channel (
   logic        n_lp_on, n_lp_send, n_lp_poll, n_lp_bit, n_lp_conv, lp_loop, lp_rep, sd_cut, bs_hold;
   logic [2:0]  n_lp_drain;
   logic [15:0] sd_fill;
+  logic        crc_mid;              // data written during CRC byte 1 loads over byte 2
   logic [3:0]  sd_slot;
   logic [3:0]  bs_n, bs_w;
   logic [8:0]  bs_win;
@@ -395,7 +396,7 @@ module z8030_scc_channel (
     sync_hit = 1'b0;
     n_lp_on = lp_on; n_lp_send = lp_send; n_lp_poll = lp_poll; n_lp_bit = lp_bit;
     n_lp_conv = lp_conv; n_lp_drain = lp_drain; lp_loop = 1'b0; lp_rep = 1'b0;
-    sd_cut = 1'b0; sd_fill = 16'h0000; sd_slot = 4'd0; bs_hold = 1'b0;
+    sd_cut = 1'b0; sd_fill = 16'h0000; crc_mid = 1'b0; sd_slot = 4'd0; bs_hold = 1'b0;
     bs_mode = 1'b0; bs_ext = 1'b0; bs_load = 1'b0; bs_n = 4'd8; bs_w = 4'd8;
     bs_win = 9'h000; bs_par_err = 1'b0;
     sd_out = 1'b1; sd_b = 1'b1; sd_del = 1'b0; sd_done = 1'b0; sd_char = 8'h00;
@@ -751,8 +752,10 @@ module z8030_scc_channel (
       end
       lp_loop = sd_mode && (n_wr[10][1] || n_lp_on);
       bs_hold = n_wr[10][1] && !n_lp_on;
-      // The CRC's bit times while Tx Enable is clear carry the flag or
-      // the sync pattern, repeated over 16 bits.
+      // The CRC's bit times while Tx Enable is clear, or once a write has
+      // filled the buffer, carry the flag or the sync pattern, repeated
+      // over 16 bits. Written data loads at the next CRC byte boundary.
+      crc_mid = n_sd_tx_kind == 2'd2 && n_sd_tx_n == 5'd8 && !tx_buf_empty && tx_en;
       if (sd_mode)                    sd_fill = {n_wr[7], n_wr[7]};
       else if (n_wr[4][5:4] == 2'b01) sd_fill = {n_wr[7], n_wr[6]};
       else if (n_wr[10][0])           sd_fill = {n_wr[6][3:0], n_wr[6][5:0], n_wr[6][5:0]};
@@ -770,7 +773,7 @@ module z8030_scc_channel (
         n_sd_tx_pipe = {3'd0, n_wr[7][0], n_wr[7][1], n_wr[7][2], n_wr[7][3], n_wr[7][4]};
       end else if (tx_edge && sd_mode) begin
         if (n_lp_drain != 3'd0) n_lp_drain = n_lp_drain - 3'd1;
-        else if (n_sd_tx_n == 5'd0) begin
+        else if (n_sd_tx_n == 5'd0 || crc_mid) begin
           `SCC_TBE_STEP
           if (lp_loop && (!tx_en || n_sd_tx_kind == 2'd0 && !n_wr[10][4])) n_lp_drain = 3'd5;
           else if (!tx_en) ;
@@ -804,7 +807,7 @@ module z8030_scc_channel (
           if (n_sd_tx_ones == 3'd5) begin
             sd_out = 1'b0; n_sd_tx_ones = 3'd0;
           end else begin
-            sd_cut = n_sd_tx_kind == 2'd2 && !n_wr[5][3];
+            sd_cut = n_sd_tx_kind == 2'd2 && (!n_wr[5][3] || !tx_buf_empty);
             sd_slot = 4'(5'd16 - n_sd_tx_n);
             sd_out = sd_cut ? sd_fill[sd_slot] : n_sd_tx_sr[0];
             n_sd_tx_sr = {1'b0, n_sd_tx_sr[15:1]};
@@ -822,7 +825,7 @@ module z8030_scc_channel (
       // with the latch reset the CRC, else the sync pattern.
       if (tx_edge && bs_mode) begin
         if (bs_hold && !bs_ext) n_sd_tx_n = 5'd0;
-        else if (n_sd_tx_n == 5'd0) begin
+        else if (n_sd_tx_n == 5'd0 || crc_mid) begin
           `SCC_TBE_STEP
           if (!tx_en) ;
           else if (!n_tx_buf_empty) begin
@@ -856,7 +859,7 @@ module z8030_scc_channel (
         end
         if (n_sd_tx_n != 5'd0) begin
           sd_slot = 4'(5'd16 - n_sd_tx_n);
-          sd_out = n_sd_tx_kind == 2'd2 && !n_wr[5][3] ? sd_fill[sd_slot] : n_sd_tx_sr[0];
+          sd_out = n_sd_tx_kind == 2'd2 && (!n_wr[5][3] || !tx_buf_empty) ? sd_fill[sd_slot] : n_sd_tx_sr[0];
           n_sd_tx_sr = {1'b0, n_sd_tx_sr[15:1]};
           n_sd_tx_n = n_sd_tx_n - 5'd1;
           tx_crc_go = n_sd_tx_kind == 2'd1 && n_sd_tx_crc_on;

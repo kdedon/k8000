@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (215 files from 138 tests); make fragment
+`vectors/k8030_scc/*.vec` (217 files from 140 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -162,6 +162,8 @@ vector, except the controls named, fails on the RTL before its change.
 * TBE and Tx IP around the CRC (row 39): TestPins_SDLCTxTBEAroundCRC,
   TestPins_SyncTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort,
   TestPins_SDLCTxIPNoResetAroundCRC.
+* Data written during the CRC (row 40): TestPins_SDLCTxWriteDuringCRC,
+  TestPins_SyncTxWriteDuringCRC.
 * /SYNC as an output in SDLC (row 37): TestPins_SyncCrystalOption, a
   copy of TestSyncPinOutput with WR11 D7 set on B (/SYNC B not driven).
   Expectations edited by script to UM010901 PDF p.18 and p.98, TM PDF p.14
@@ -171,7 +173,7 @@ vector, except the controls named, fails on the RTL before its change.
 
 ## What is covered
 
-215 files from 138 tests, all PASS. 162 are pure pin vectors (`F POKES
+217 files from 140 tests, all PASS. 164 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -186,8 +188,8 @@ alone is 40, one per phase offset).
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3) |
 | async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx |
-| SDLC and SDLC Loop | TestSDLC* (34 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx, TestPins_SDLCTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SDLCTxIPNoResetAroundCRC |
-| monosync, bisync, external sync | TestSync* (22 files), TestPins_SyncLoopX21, TestPins_SyncCrystalOption, TestPins_SyncTxTBEAroundCRC |
+| SDLC and SDLC Loop | TestSDLC* (34 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx, TestPins_SDLCTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SDLCTxIPNoResetAroundCRC, TestPins_SDLCTxWriteDuringCRC |
+| monosync, bisync, external sync | TestSync* (22 files), TestPins_SyncLoopX21, TestPins_SyncCrystalOption, TestPins_SyncTxTBEAroundCRC, TestPins_SyncTxWriteDuringCRC |
 | DPLL, NRZI, FM | TestDPLL*, TestEncode* (16 files), TestPins_RR10MissNRZI |
 
 ### Ladder (suggested order, shortest first)
@@ -285,10 +287,11 @@ source is silent; the reading taken is stated.
 | 37 | /SYNC as an output in SDLC | UM010901 PDF p.18 (printed 1-7): "The /SYNC pins switch from input to output when monosync, bisync, or SDLC is programmed in WR4 and sync modes are enabled"; TM PDF p.14 (printed 1-5): outputs "with the crystal oscillator not selected"; TM PDF p.59 (printed 5-10): Low "to signal that a flag has been recognized"; UM010901 PDF p.98 (printed 4-23) Fig 4-12 | SPEC (the drive); INFERRED (every flag, Hunt or not; the row 36 delay; a BRG edge in its own PCLK step; the DPLL receive output's fall as the edge) | driven High from the WR4 write selecting a sync mode but External Sync, whatever Rx Enable says, not with WR11 D7; each flag pulls it Low as row 36. TestPins_SyncCrystalOption and the SDLC vectors |
 | 38 | /TRxC direction, source 00; RR10 D7:D6 in NRZI | TM PDF p.90 (printed 7-15) WR11 D2: "if either the receive or the transmit clock is programmed to come from the TRxC pin, TRxC will be an input, regardless of the state of this bit"; D1:D0: "If the XTAL oscillator output is programmed to be echoed, and the Xtal oscillator has not been enabled, the TRxC pin goes High"; TM PDF p.66 (printed 6-1); TM PDF p.96-97 (printed 7-21, 7-22) RR10 D7, D6: "In the NRZI mode of operation and while the DPLL is disabled, this bit is always 0" | SPEC (INFERRED: the oscillator echoed as the /RTxC level; the latches kept under NRZI) | /TRxC is driven with WR11 D2 only while neither clock comes from it; source 00 drives High, or /RTxC with WR11 D7. RR10 D7:D6 read 0 in NRZI and show the latches again in FM. TestPins_TRxCDirection, TestPins_RR10MissNRZI |
 | 39 | TBE and Tx IP around the CRC | UM010901 PDF p.44 (printed 2-25) 2.4.8.1: "When the last bit of the CRC has cleared the Transmit Shift Register and the flag or sync character is loaded into the Transmit Shift Register, the NMOS/CMOS version sets the TxIP and TBE bit"; PDF p.47 (printed 2-28) Fig 2-20: TBE falls as the CRC loads, rises with TxIP at the flag; the dashed trace "If TxIP Reset Command NOT Issued": TxIP falls as the CRC loads; TM PDF p.95 (printed 7-20) RR0 D2: "reset while CRC is sent"; TM PDF p.88 (printed 7-13) WR10 D2: "A transmit buffer Empty interrupt occurs at the end of this 16-bit transmission". Against: TM PDF p.41 (printed 4-6) 4.2.2: "the Transmit Buffer Empty bit in RR0 is not set; only the transmit IP is set" | SPEC (UM taken over TM 4.2.2); INFERRED (TBE and Tx IP over an abort and its flag; a disabled transmitter still setting Tx IP) | RR0 D2 reads 0 from the CRC load to the flag or sync load after it, which sets Tx IP; Tx IP clears at the CRC load; after an abort on underrun, to the load after the flag. A data load ends it; Send Abort and a channel reset clear it. TestPins_SDLCTxTBEAroundCRC, TestPins_SyncTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SDLCTxIPNoResetAroundCRC; TestSyncLoopbackCRC.000 ends in the CRC with Tx IP 0 |
+| 40 | Data written during the CRC | UM010901 PDF p.45 (printed 2-26): "On the NMOS/CMOS version, if the data is written while the CRC is sent, CRC byte(s) are replaced with the flag/sync pattern followed by the data"; PDF p.44 (printed 2-25) Note: "If the transmit interrupt occurs after the first CRC byte is loaded into the Transmit Shift Register, but before the last bit of the second CRC byte has cleared the Transmit Shift Register, then data was written while the CRC was being sent", "the CRC byte(s) overwritten by the data"; PDF p.47 (printed 2-28) 2.4.8.3: "the data has higher priority over CRC data ... the CRC byte(s) are replaced with a Flag or Sync pattern, followed by the data written"; TM PDF p.41 (printed 4-6) 4.2.2 | SPEC; INFERRED (the bit slots, and the first bit replaced) | from the first CRC bit time after the PCLK step that services the write, bit j of the CRC carries bit j of the flag or sync pattern repeated over 16 bits, as with Tx Enable cleared (DECISIONS); the data loads with Tx IP at the end of that CRC byte: a write in byte 1 replaces byte 2. TestPins_SDLCTxWriteDuringCRC, TestPins_SyncTxWriteDuringCRC |
 
 ## Known gaps
 
-* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30-39 INFERRED in whole or part.
+* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30-40 INFERRED in whole or part.
 * OPEN, with row 15: the other System Timing rows of DS PDF p.21 (printed
   651) are not modelled: TdRXC(REQ), TdRXC(W), TdRXC(INT) (8-12 TcPC) and
   TdTXC(REQ), TdTXC(W), TdTXC(DRQ), TdTXC(INT).
