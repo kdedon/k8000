@@ -108,6 +108,7 @@ module z8030_scc_channel (
   logic        ext_latch_closed;
   logic        break_latch;
   logic        underrun_latch;
+  logic        brk_seen;             // a Break/Abort edge while the latch was closed
   logic        prev_rtxc;
   logic        prev_trxc;
   logic        trxc_out_lvl;
@@ -169,15 +170,22 @@ module z8030_scc_channel (
   assign sync_low_o   = sd_sync_out;
 
   logic dcd_rr0, cts_rr0, brk_rr0, unr_rr0;
-  assign dcd_rr0 = ext_latch_closed ? dcd_latch      : dcd_sync1;
-  assign cts_rr0 = ext_latch_closed ? cts_latch      : cts_sync1;
-  assign brk_rr0 = ext_latch_closed ? break_latch    : rx_break;
-  assign unr_rr0 = ext_latch_closed ? underrun_latch : tx_underrun_eom;
-  logic hunt_rr0, zc_rr0;
+  // A closed latch holds only the bits whose WR15 enable is set.
+  assign dcd_rr0 = ext_latch_closed & wr[15][3] ? dcd_latch      : dcd_sync1;
+  assign cts_rr0 = ext_latch_closed & wr[15][5] ? cts_latch      : cts_sync1;
+  assign brk_rr0 = ext_latch_closed & wr[15][7] ? break_latch    : rx_break;
+  assign unr_rr0 = ext_latch_closed & wr[15][6] ? underrun_latch : tx_underrun_eom;
+  logic hunt_rr0, zc_rr0, hunt_live, ext_diff;
   // Zero Count is never latched, and 0 with WR15 D1 clear.
   assign zc_rr0 = brg_zc & wr[15][1];
-  assign hunt_rr0 = ext_latch_closed ? hunt_latch :
-                    (sync_mode && !ext_sync) ? sd_hunt : ~sync_pin & ~wr[11][7];
+  assign hunt_live = (sync_mode && !ext_sync) ? sd_hunt : ~sync_pin & ~wr[11][7];
+  assign hunt_rr0 = ext_latch_closed & wr[15][4] ? hunt_latch : hunt_live;
+  // A latched source that moved an odd number of times, a Break/Abort
+  // edge, a Zero Count still set or Tx Underrun/EOM set since: Reset
+  // Ext/Status closes the latch again.
+  assign ext_diff = (wr[15][3] & (dcd_latch != dcd_sync1)) | (wr[15][5] & (cts_latch != cts_sync1)) |
+                    (wr[15][4] & (hunt_latch != hunt_live)) | brk_seen | zc_rr0 |
+                    (wr[15][6] & tx_underrun_eom & ~underrun_latch);
 
   always_comb begin
     case (rd_reg)
@@ -224,7 +232,7 @@ module z8030_scc_channel (
   logic [15:0] n_baud_counter;
   logic        n_brg_out, n_brg_reload, n_brg_sync, n_tx_break, n_brg_zc;
   logic        n_ext_ip, n_ext_latch_closed;
-  logic        n_dcd_latch, n_cts_latch, n_break_latch, n_underrun_latch;
+  logic        n_dcd_latch, n_cts_latch, n_break_latch, n_underrun_latch, n_brk_seen;
   logic        n_dcd_sync, n_cts_sync, n_trxc_out_lvl, n_rts_hold;
   logic [7:0]  n_rx_fifo_data [3];
   logic [3:0]  n_rx_fifo_err  [3];
@@ -311,7 +319,7 @@ module z8030_scc_channel (
   logic [1:0]  dp_srx, dp_stx;        // outputs after the next count: NRZI in D0, FM in D1
   logic [4:0]  s_cnt;
   logic        s_adj;
-  logic        d_step, ext_mid, dcd_mid, cts_mid;
+  logic        d_step, ext_mid, dcd_mid, cts_mid, sync_edge, dc_edge;
   logic        rx_dec;
 
   // One bit into a bit-reversed CRC register: CRC-CCITT, or CRC-16 with WR5 D2.
@@ -344,6 +352,12 @@ module z8030_scc_channel (
     else if (six)   sync_match = h[15:10] == w7[7:2];
     else            sync_match = h[15:8] == w7;
   endfunction
+
+  // Break/Abort closes the latch even while it is closed.
+`define SCC_BRK_RAISE begin \
+    n_brk_seen = n_brk_seen | n_ext_latch_closed; \
+    `SCC_EXT_RAISE \
+  end
 
   // Close the ext/status latch over the values of this moment.
 `define SCC_EXT_RAISE begin \
@@ -384,7 +398,7 @@ module z8030_scc_channel (
     n_brg_sync = brg_sync; n_tx_break = tx_break;
     n_ext_ip = ext_ip; n_ext_latch_closed = ext_latch_closed;
     n_dcd_latch = dcd_latch; n_cts_latch = cts_latch;
-    n_break_latch = break_latch; n_underrun_latch = underrun_latch;
+    n_break_latch = break_latch; n_underrun_latch = underrun_latch; n_brk_seen = brk_seen;
     n_dcd_sync = dcd_sync1; n_cts_sync = cts_sync1;
     n_trxc_out_lvl = trxc_out_lvl; n_rts_hold = rts_hold;
     n_dp_on = dp_on; n_dp_search = dp_search; n_dp_brg = dp_brg; n_dp_fm = dp_fm;
@@ -393,7 +407,7 @@ module z8030_scc_channel (
     n_dp_rx_in = dp_rx_in; n_dp_rxo = dp_rxo; n_dp_txo = dp_txo; n_tx_line = tx_line;
     n_tx_raw = tx_raw; n_rx_prev = rx_prev;
     dclk = 1'b0; d_rx = 1'b0; d_tx = 1'b0; drr = 1'b0; drf = 1'b0; dtr = 1'b0; dtf = 1'b0;
-    brg_fall = 1'b0; tx_mid = 1'b0; rx_half = 1'b0; rxa = 1'b1; d_h = 6'd0; enc = 2'd0; rx_dec = 1'b1; d_step = 1'b0; ext_mid = 1'b1; dcd_mid = 1'b1; cts_mid = 1'b1;
+    brg_fall = 1'b0; tx_mid = 1'b0; rx_half = 1'b0; rxa = 1'b1; d_h = 6'd0; enc = 2'd0; rx_dec = 1'b1; d_step = 1'b0; ext_mid = 1'b1; dcd_mid = 1'b1; cts_mid = 1'b1; sync_edge = 1'b0; dc_edge = 1'b0;
     for (int i = 0; i < 3; i++) begin
       n_rx_fifo_data[i] = rx_fifo_data[i]; n_rx_fifo_err[i] = rx_fifo_err[i];
     end
@@ -439,7 +453,7 @@ module z8030_scc_channel (
       n_tx_sub_count = 7'd0; n_tx_stop_bit = 2'd0;
       // The modem latches and synchronisers restart at the live pin level.
       n_dcd_latch = dcd_live; n_cts_latch = cts_live;
-      n_break_latch = 1'b0; n_underrun_latch = 1'b1; n_hunt_latch = 1'b1;
+      n_break_latch = 1'b0; n_underrun_latch = 1'b1; n_hunt_latch = 1'b1; n_brk_seen = 1'b0;
       n_dcd_sync = dcd_live; n_cts_sync = cts_live;
       for (int i = 0; i < 3; i++) begin n_rx_fifo_data[i] = 8'h00; n_rx_fifo_err[i] = 4'h0; end
       n_rx_fifo_len = 2'd0; n_rx_err_sticky = 2'b00; n_rx_shift_err = 3'b000;
@@ -483,10 +497,11 @@ module z8030_scc_channel (
           if (wr_data[7:6] == 2'b01) n_sd_rx_crc = {16{n_wr[10][7]}};
           if (wr_data[7:6] == 2'b10) n_sd_tx_crc = {16{n_wr[10][7]}};
           case (cmd)
-            // Reset Ext/Status: reopen the latch at the live levels.
+            // Reset Ext/Status: the latch takes the live levels and opens,
+            // or stays closed over them if a source moved meanwhile.
             3'd2: begin
-              n_ext_latch_closed = 1'b0; n_ext_ip = 1'b0;
-              n_dcd_latch = n_dcd_sync; n_cts_latch = n_cts_sync;
+              n_ext_latch_closed = ext_latch_closed & ext_diff; n_ext_ip = n_ext_latch_closed;
+              n_dcd_latch = n_dcd_sync; n_cts_latch = n_cts_sync; n_brk_seen = 1'b0;
               n_break_latch = brk_now; n_underrun_latch = n_tx_underrun_eom; n_hunt_latch = `SCC_HUNT;
             end
             // Send Abort: the buffer cleared, EOM set in any mode; in SDLC
@@ -565,24 +580,16 @@ module z8030_scc_channel (
     if (pclk_rise) begin
       n_crc_end = 1'b0;
       // /SYNC: in External Sync and async both edges are ext/status
-      // transitions, none with the crystal oscillator.
-      if ((is_ext_sync(n_wr[4][5:2]) || n_wr[4][3:2] != 2'b00) && !n_wr[11][7] &&
-          n_sync_pin != sync_in && n_wr[15][4]) begin
-        n_sync_pin = sync_in;
-        `SCC_EXT_RAISE
-      end
+      // transitions, none with the crystal oscillator. DCD/CTS: one PCLK
+      // from pin to detection. All three are taken before the latch
+      // closes, so edges in one PCLK close it once over the new values.
+      sync_edge = (is_ext_sync(n_wr[4][5:2]) || n_wr[4][3:2] != 2'b00) && !n_wr[11][7] &&
+                  n_sync_pin != sync_in && n_wr[15][4];
+      dc_edge   = ((dcd_now != n_dcd_sync) && n_wr[15][3]) ||
+                  ((cts_now != n_cts_sync) && n_wr[15][5]);
       n_sync_pin = sync_in;
-      // DCD/CTS: one PCLK from pin to detection.
-      if (((dcd_now != n_dcd_sync) && n_wr[15][3]) ||
-          ((cts_now != n_cts_sync) && n_wr[15][5])) begin
-        n_ext_ip = 1'b1;
-        if (!n_ext_latch_closed) begin
-          n_ext_latch_closed = 1'b1;
-          n_dcd_latch = dcd_now; n_cts_latch = cts_now;
-          n_break_latch = brk_now; n_underrun_latch = n_tx_underrun_eom; n_hunt_latch = `SCC_HUNT;
-        end
-      end
       n_dcd_sync = dcd_now; n_cts_sync = cts_now;
+      if (sync_edge || dc_edge) `SCC_EXT_RAISE
       ext_mid = n_ext_latch_closed; dcd_mid = n_dcd_latch; cts_mid = n_cts_latch;
 
       // BRG: a down counter; at zero the output toggles and the next
@@ -983,11 +990,11 @@ module z8030_scc_channel (
           else if (n_sd_rx_ones < 4'd8)    n_sd_rx_ones = n_sd_rx_ones + 4'd1;
           if (!sd_b && n_rx_break) begin
             n_rx_break = 1'b0;
-            if (n_wr[15][7]) `SCC_EXT_RAISE
+            if (n_wr[15][7]) `SCC_BRK_RAISE
           end
           if (n_sd_rx_ones == 4'd7) begin
             n_rx_break = 1'b1;
-            if (n_wr[15][7]) `SCC_EXT_RAISE
+            if (n_wr[15][7]) `SCC_BRK_RAISE
             if (!n_sd_hunt) begin
               n_sd_hunt = 1'b1;
               if (n_wr[15][4]) `SCC_EXT_RAISE
@@ -1118,7 +1125,7 @@ module z8030_scc_channel (
         // RxD back High ends a break, an ext/status source.
         if (n_rx_break && rxa) begin
           n_rx_break = 1'b0;
-          if (n_wr[15][7]) `SCC_EXT_RAISE
+          if (n_wr[15][7]) `SCC_BRK_RAISE
           // One null is left at the end of a break; odd parity flags it.
           rx_push = 1'b1; rx_data = 8'h00;
           rx_err = {3'd0, n_wr[4][0] & ~n_wr[4][1]};
@@ -1183,7 +1190,7 @@ module z8030_scc_channel (
                 // The break character itself is not loaded.
                 if (n_rx_shift_err[2] && n_rx_shift == 8'h00 && !n_rx_break) begin
                   n_rx_break = 1'b1;
-                  if (n_wr[15][7]) `SCC_EXT_RAISE
+                  if (n_wr[15][7]) `SCC_BRK_RAISE
                 end else begin
                   rx_push = 1'b1; rx_data = n_rx_shift; rx_err = {1'b0, n_rx_shift_err};
                 end
@@ -1253,7 +1260,7 @@ module z8030_scc_channel (
     tx_break <= n_tx_break;
     ext_ip <= n_ext_ip; ext_latch_closed <= n_ext_latch_closed;
     dcd_latch <= n_dcd_latch; cts_latch <= n_cts_latch;
-    break_latch <= n_break_latch; underrun_latch <= n_underrun_latch;
+    break_latch <= n_break_latch; underrun_latch <= n_underrun_latch; brk_seen <= n_brk_seen;
     dcd_sync1 <= n_dcd_sync;
     cts_sync1 <= n_cts_sync;
     trxc_out_lvl <= n_trxc_out_lvl; rts_hold <= n_rts_hold;
@@ -1320,6 +1327,7 @@ module z8030_scc_channel (
 
 `undef SCC_HUNT
 `undef SCC_EXT_RAISE
+`undef SCC_BRK_RAISE
 
 endmodule
 

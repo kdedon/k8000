@@ -1796,14 +1796,14 @@ F B_TxIP 0
 F B_RxIntNextChar 1
 F B_RxIntForced 0
 F B_RxLocked 0
-F B_ExtIP 0
+F B_ExtIP 1
 F B_DcdLatch 0
 F B_CtsLatch 0
 F B_DcdSync0 0
 F B_DcdSync1 0
 F B_CtsSync0 0
 F B_CtsSync1 0
-F B_ExtLatchClosed 0
+F B_ExtLatchClosed 1
 F B_BreakLatch 0
 F B_UnderrunLatch 1
 F B_PendingWR0 0
