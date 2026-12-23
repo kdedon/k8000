@@ -839,8 +839,10 @@ module z8030_scc_channel (
       end
 
       // Byte sync transmit: buffered data (and parity), else on underrun
-      // with the latch reset the CRC, else the sync pattern.
-      if (tx_edge && bs_mode) begin
+      // with the latch reset the CRC, else the sync pattern. Chained to
+      // the SDLC branches: the modes exclude each other, and the chain
+      // keeps SDLC's next state out of this branch's logic.
+      else if (tx_edge && bs_mode) begin
         if (bs_hold && !bs_ext) n_sd_tx_n = 5'd0;
         else if (n_sd_tx_n == 5'd0 || crc_mid) begin
           `SCC_TBE_STEP
