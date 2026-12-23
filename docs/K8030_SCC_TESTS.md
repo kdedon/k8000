@@ -152,6 +152,8 @@ vector, except the controls named, fails on the RTL before its change.
 * /DTR//REQ request (row 33): TestPins_DTRReqAsync, TestPins_DTRReqSyncCRC,
   TestPins_DTRReqIdleWrite.
 * /W//REQ (row 34): TestPins_WReqTxRequest, TestPins_WReqRxRequest, TestPins_WReqWaitTx, TestPins_WReqWaitRx, TestPins_WReqTxSyncCRC, TestPins_WReqTxShortDS.
+  TestPins_WReqWaitRx drives AD through the held read (TM PDF p.27), the
+  value XX until the service.
 * /SYNC output delay TdRXC(SY) (row 36), no new vector. Expectations
   edited by script to UM010901 PDF p.87 Fig 4-7 and DS PDF p.21 (printed
   4-12, 651): the /SYNC output bits of TestSyncPinOutput,

@@ -265,6 +265,9 @@ module z8030_scc (
       {pend_as_fall, pend_as_rise, pend_ds_rise, pend_intack_rise} <= '0;
       pend_ds_fall <= ds_fall_p & ds_cs1_now & (ds_rw_now ? wait_rd_q : wait_wr_q);
       if (as_fall_p) ad_drive_q <= 1'b0;
+      // The drivers are on while CS1 is High and /DS Low, also through a
+      // read held by Wait; the data follows at its service.
+      if (bus_cycle && ds_rw_now) ad_drive_q <= 1'b1;
       if (bus_rd) begin
         ad_out_q   <= rd_mux;
         ad_drive_q <= 1'b1;
