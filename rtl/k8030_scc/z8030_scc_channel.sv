@@ -660,10 +660,11 @@ module z8030_scc_channel (
       end
       brg_lvl = n_brg_out;
 
-      // DPLL: a 5-bit counter on its source clock's rises. An RxD edge is
+      // DPLL: a 5-bit counter on its source clock's rises (the BRG's falls,
+      // through an inverter). An RxD edge is
       // placed by half counts (the clock is High in a count's first half)
       // against the count before this PCLK's rise.
-      dclk = n_dp_brg ? brg_lvl : rxc_in;
+      dclk = n_dp_brg ? ~brg_lvl : rxc_in;
       d_h  = {n_dp_cnt, ~dclk};
       if (n_dp_on && rxd != n_dp_rx_in) begin
         if (n_dp_search) begin
@@ -980,12 +981,12 @@ module z8030_scc_channel (
 
       if (n_rts_hold && n_tx_all_sent && n_tx_buf_empty) n_rts_hold = 1'b0;
 
-      // Receive clock: RTxC, TRxC, or the BRG.
+      // Receive clock: RTxC, TRxC (their rises), or the BRG's fall.
       // From the DPLL the receiver samples on its output's fall.
       case (n_wr[11][6:5])
         2'd0:    begin rx_edge = rtxc_up; rx_half = prev_rtxc & ~rxc_in;  end
         2'd1:    begin rx_edge = trxc_up; rx_half = prev_trxc & ~trxc_in; end
-        2'd2:    begin rx_edge = brg_edge;  rx_half = brg_fall;             end
+        2'd2:    begin rx_edge = brg_fall;  rx_half = brg_edge;             end
         default: begin rx_edge = drf;       rx_half = drr;                  end
       endcase
 
