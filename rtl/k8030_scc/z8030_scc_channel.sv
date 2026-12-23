@@ -76,6 +76,7 @@ module z8030_scc_channel (
   logic [3:0]  rx_fifo_err  [3];     // RR1 D7:D4: end of frame, CRC/framing, overrun, parity
   logic [1:0]  rx_fifo_len;          // 0..3
   logic [1:0]  rx_err_sticky;        // overrun, parity
+  logic [1:0]  rx_held;              // End of Frame, CRC error of the last character read
   logic [2:0]  rx_shift_err;         // framing, -, parity
   logic        tx_underrun_eom;      // RR0 D6
   logic [15:0] baud_counter;         // BRG down counter
@@ -148,11 +149,6 @@ module z8030_scc_channel (
   // reset sets the reset state.
 
   // ---- status and read mux ------------------------------------------------
-  logic       rx_avail, sync_mode;
-  logic [3:0] rx_vis_err;
-  assign rx_avail   = rx_fifo_len != 2'd0;
-  assign sync_mode  = wr[4][3:2] == 2'b00;
-  assign rx_vis_err = (rx_avail ? (rx_fifo_err[0] & 4'hC) : 4'h0) | {2'b00, rx_err_sticky};
   // Modes from WR4: SDLC, byte sync (mono, bi, external) and external sync.
   function automatic logic is_sdlc(input logic [5:2] m);
     is_sdlc = m == 4'b1000;
@@ -166,6 +162,15 @@ module z8030_scc_channel (
   logic sdlc, ext_sync;
   assign sdlc     = is_sdlc(wr[4][5:2]);
   assign ext_sync = is_ext_sync(wr[4][5:2]);
+  logic       rx_avail, sync_mode;
+  logic [3:0] rx_vis_err;
+  assign rx_avail   = rx_fifo_len != 2'd0;
+  assign sync_mode  = wr[4][3:2] == 2'b00;
+  // End of Frame reads 0 outside SDLC. In sync and SDLC it and CRC error
+  // keep the last character's status with the FIFO empty.
+  assign rx_vis_err = (rx_avail ? (rx_fifo_err[0] & {sdlc, 3'b100})
+                                : {rx_held[1] & sdlc, rx_held[0] & sync_mode, 2'b00})
+                     | {2'b00, rx_err_sticky};
   // An output in every sync mode but External Sync; the crystal option
   // takes the pin.
   assign sync_drive_o = sync_mode && !ext_sync && !wr[11][7];
@@ -241,7 +246,8 @@ module z8030_scc_channel (
   logic [7:0]  n_rx_fifo_data [3];
   logic [3:0]  n_rx_fifo_err  [3];
   logic [1:0]  n_rx_fifo_len;
-  logic [1:0]  n_rx_err_sticky;
+  logic [1:0]  n_rx_err_sticky, n_rx_held;
+  logic        rx_err_rst;
   logic [2:0]  n_rx_shift_err;
   logic [7:0]  n_rx_shift;
   rx_state_e   n_rx_state;
@@ -440,7 +446,7 @@ module z8030_scc_channel (
     for (int i = 0; i < 3; i++) begin
       n_rx_fifo_data[i] = rx_fifo_data[i]; n_rx_fifo_err[i] = rx_fifo_err[i];
     end
-    n_rx_fifo_len = rx_fifo_len; n_rx_err_sticky = rx_err_sticky;
+    n_rx_fifo_len = rx_fifo_len; n_rx_err_sticky = rx_err_sticky; n_rx_held = rx_held; rx_err_rst = 1'b0;
     n_rx_shift_err = rx_shift_err; n_rx_shift = rx_shift; n_rx_state = rx_state;
     n_rx_bit_count = rx_bit_count; n_rx_sub_count = rx_sub_count;
     n_rx_break = brk_now;
@@ -486,7 +492,7 @@ module z8030_scc_channel (
       n_break_latch = 1'b0; n_underrun_latch = 1'b1; n_hunt_latch = 1'b1; n_brk_seen = 1'b0;
       n_dcd_sync = dcd_live; n_cts_sync = cts_live;
       for (int i = 0; i < 3; i++) begin n_rx_fifo_data[i] = 8'h00; n_rx_fifo_err[i] = 4'h0; end
-      n_rx_fifo_len = 2'd0; n_rx_err_sticky = 2'b00; n_rx_shift_err = 3'b000;
+      n_rx_fifo_len = 2'd0; n_rx_err_sticky = 2'b00; n_rx_held = 2'b00; n_rx_shift_err = 3'b000;
       n_rx_int_next_char = 1'b1; n_rx_int_forced = 1'b0; n_rx_lock = 1'b0;
       n_rx_state = RX_IDLE; n_rx_shift = 8'h00; n_rx_bit_count = 4'd0;
       n_rx_sub_count = 7'd0;
@@ -549,7 +555,7 @@ module z8030_scc_channel (
             3'd4: n_rx_int_next_char = 1'b1;
             3'd5: n_tx_ip = 1'b0;
             3'd6: begin
-              n_rx_err_sticky = 2'b00;
+              n_rx_err_sticky = 2'b00; n_rx_held = 2'b00; rx_err_rst = 1'b1;
               n_rx_lock       = 1'b0;
               rx_pop          = rx_lock;
             end
@@ -605,6 +611,7 @@ module z8030_scc_channel (
       n_rx_fifo_err[0]  = rx_fifo_err[1];  n_rx_fifo_err[1]  = rx_fifo_err[2];
       n_rx_fifo_len     = rx_fifo_len - 2'd1;
       if (n_rx_fifo_len != 2'd0) n_rx_err_sticky = n_rx_err_sticky | n_rx_fifo_err[0][1:0];
+      if (!rx_err_rst) n_rx_held = rx_fifo_err[0][3:2];
     end
 
     if (pclk_rise) begin
@@ -1319,7 +1326,7 @@ module z8030_scc_channel (
     for (int i = 0; i < 3; i++) begin
       rx_fifo_data[i] <= n_rx_fifo_data[i]; rx_fifo_err[i] <= n_rx_fifo_err[i];
     end
-    rx_fifo_len <= n_rx_fifo_len; rx_err_sticky <= n_rx_err_sticky;
+    rx_fifo_len <= n_rx_fifo_len; rx_err_sticky <= n_rx_err_sticky; rx_held <= n_rx_held;
     rx_shift_err <= n_rx_shift_err; rx_shift <= n_rx_shift; rx_state <= n_rx_state;
     rx_bit_count <= n_rx_bit_count; rx_sub_count <= n_rx_sub_count;
     rx_break <= n_rx_break;

@@ -15,7 +15,7 @@
 //
 //   z8030_scc: int_vector int_pending int_latch shift_right ius wr9
 //   u_cha / u_chb: wr[16] tx_buf tx_buf_empty tx_all_sent rx_fifo_data[3]
-//     rx_fifo_err[3] rx_fifo_len rx_err_sticky rx_shift_err tx_underrun_eom
+//     rx_fifo_err[3] rx_fifo_len rx_err_sticky rx_held rx_shift_err tx_underrun_eom
 //     baud_counter brg_out brg_reload brg_sync rx_state rx_shift rx_bit_count rx_sub_count
 //     rx_break txd_q tx_state tx_shift tx_bit_count tx_sub_count
 //     tx_stop_bit tx_break tx_ip rx_int_next_char rx_int_forced rx_lock ext_ip dcd_latch
@@ -68,6 +68,7 @@ struct SccAccess {
         FIELD(P "TxAllSent",      r->H##tx_all_sent) \
         FIELD(P "RxFIFOLen",      r->H##rx_fifo_len) \
         FIELD(P "RxErrSticky",    r->H##rx_err_sticky) \
+        FIELD(P "RxHeld",         r->H##rx_held) \
         FIELD(P "RxShiftErr",     r->H##rx_shift_err) \
         FIELD(P "TxUnderrunEOM",  r->H##tx_underrun_eom) \
         FIELD(P "BaudCounter",    r->H##baud_counter) \
