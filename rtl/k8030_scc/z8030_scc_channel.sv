@@ -557,7 +557,11 @@ module z8030_scc_channel (
             3'd6: begin
               n_rx_err_sticky = 2'b00; n_rx_held = 2'b00; rx_err_rst = 1'b1;
               n_rx_lock       = 1'b0;
-              rx_pop          = rx_lock;
+              // In First Char or Special and Special Only an unread special
+              // character is lost too; any other exit character loses its
+              // error bits.
+              rx_pop          = rx_lock | (rx_avail && wr[1][3] && rx_special);
+              if (rx_avail && !rx_pop) n_rx_fifo_err[0] = 4'h0;
             end
             default: ;
           endcase
