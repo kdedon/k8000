@@ -20,7 +20,8 @@
 // Comparison rules (docs/K8030_SCC_TESTS.md "What is compared"):
 //   always:  ADDrive INT_n IEO TxD[A/B] RTS_n[A/B] DTR_n[A/B]
 //            TRxCDrive[A/B] SYNCDrive[A/B] WREQDrive[A/B]
-//   AD       only while BOTH sides drive it (vector ADDrive && RTL ad_drive)
+//   AD       only while BOTH sides drive it (vector ADDrive && RTL ad_drive),
+//            and not where the record's out_AD is XX (value undefined)
 //   TRxCOut  only while the vector drives it (TRxCDrive)
 //   SYNCOut  only while the vector drives it (SYNCDrive)
 //   WREQOut  only while the vector drives it (WREQDrive)
@@ -262,6 +263,7 @@ int main(int argc, char** argv) {
             ss >> sInB >> sInAD >> sOutB >> sOutAD;
             In in = decodeIn(strtoul(sInB.c_str(), nullptr, 16), strtoul(sInAD.c_str(), nullptr, 16));
             Out exp = decodeOut(strtoul(sOutB.c_str(), nullptr, 16), strtoul(sOutAD.c_str(), nullptr, 16));
+            const bool adAny = sOutAD == "XX";
             tick++;
             if (in.pclk && !prevPclk) pclks++;
             prevPclk = in.pclk;
@@ -301,7 +303,7 @@ int main(int argc, char** argv) {
             if (exp.trxc_drive[1]) cmp(exp.trxc_out[1] == got.trxc_out[1], "TRxCOut_B");
             if (exp.sync_drive[0]) cmp(exp.sync_out[0] == got.sync_out[0], "SYNCOut_A");
             if (exp.sync_drive[1]) cmp(exp.sync_out[1] == got.sync_out[1], "SYNCOut_B");
-            if (exp.ad_drive && got.ad_drive) cmp(exp.ad == got.ad, "AD");
+            if (exp.ad_drive && got.ad_drive && !adAny) cmp(exp.ad == got.ad, "AD");
             std::string row = fmtRow(tick, pclks, in, exp, got, marks.empty() ? "" : "<-- " + marks);
             if (!marks.empty()) {
                 mismTicks++;

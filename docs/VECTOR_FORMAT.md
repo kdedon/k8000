@@ -31,7 +31,8 @@ The files are committed sources, not build products, so a clone runs the
 whole suite.
 
 ASCII text, one record per line. Hex is upper-case, unprefixed. `#` starts
-a comment; `END` ends the file.
+a comment; `END` ends the file. In `scc` vectors an `out_AD` of `XX` marks
+AD driven with an undefined value (docs/K8030_SCC_TESTS.md).
 
 ## CPU vectors (`K8000VEC 1 cpu`)
 

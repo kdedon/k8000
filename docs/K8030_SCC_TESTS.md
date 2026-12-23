@@ -59,6 +59,8 @@ only listed fields are compared.
   ADDrive INT_n IEO TxD_A TxD_B RTS_n_A RTS_n_B DTR_n_A DTR_n_B TRxCOut_A
   TRxCOut_B TRxCDrive_A TRxCDrive_B SYNCOut_A SYNCOut_B SYNCDrive_A
   SYNCDrive_B`; a 5-digit field has the /W//REQ bits 0 (floating)
+* `out_AD` `XX`: AD driven (ADDrive still compared), its value undefined
+  and not compared
 
 Pokes and final state use register-inventory names: chip-level bare
 (`IntVector IntPending ShiftRight IUSMask`), per channel `A_`/`B_`, arrays
@@ -102,7 +104,7 @@ hardware-reset state, which is also the RTL's power-up state.
 | pin group | rule |
 |---|---|
 | ADDrive, INT_n, IEO, TxD, RTS_n, DTR_n, TRxCDrive, SYNCDrive, WREQDrive (A/B) | every record |
-| AD | only while both sides drive it; a drive mismatch is reported as ADDrive |
+| AD | only while both sides drive it and `out_AD` is not `XX`; a drive mismatch is reported as ADDrive |
 | TRxCOut (A/B) | only while TRxCDrive |
 | SYNCOut (A/B) | only while SYNCDrive |
 | WREQOut (A/B) | only while WREQDrive |
