@@ -3100,7 +3100,7 @@ T 3DFF03 30 07FA0 52
 T 1EFF03 30 07FA0 52
 T 3EFF03 30 07FA0 52
 F IntVector 10
-F IntPending 0
+F IntPending 1
 F ShiftRight 0
 F IUSMask 0
 F IntLatch 1

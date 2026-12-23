@@ -47,7 +47,6 @@ module z8030_scc_channel (
   input  logic        reset_hw,      // ... the hardware flavour
   output logic [7:0]  rd_data,       // RR0/1/8/10/12/13/15; others read 0
   output logic [2:0]  ip_cond,       // {Rx, Tx, Ext/Status} interrupt conditions
-  output logic        ext_ie,        // WR1 D0, Ext/Status interrupt enable
   output logic        rx_spec,       // the Rx condition is a special one
   output logic        rts_n,         // WR5 D1, held Low under Auto Enables until sent
   output logic        dtr_n,         // WR5 D7, or the transmit request (WR14 D2)
@@ -291,8 +290,7 @@ module z8030_scc_channel (
   assign ext_pin_edge = ((is_ext_sync(wr[4][5:2]) || !sync_mode) && !wr[11][7] &&
                          sync_pin != sync_in && wr[15][4]) ||
                         ((dcd_now != dcd_sync1) && wr[15][3]) || ((cts_now != cts_sync1) && wr[15][5]);
-  assign ip_cond = {rx_avail & rx_fire, tx_ip & wr[1][1], ext_ip | ext_pin_edge};
-  assign ext_ie  = wr[1][0];
+  assign ip_cond = {rx_avail & rx_fire, tx_ip & wr[1][1], (ext_ip | ext_pin_edge) & wr[1][0]};
   assign rx_spec = rx_special;
 
   // The transmitter's line: NRZI and FM drive the coded line in any x1

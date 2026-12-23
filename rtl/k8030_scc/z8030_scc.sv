@@ -320,14 +320,14 @@ module z8030_scc (
   logic [7:0] ch_rd_data [2];
   logic [1:0] ch_rts_n, ch_dtr_n, ch_trxc_drive;
   logic [2:0] ch_ip_cond [2];
-  logic [1:0] ch_ext_ie, ch_rx_spec;
+  logic [1:0] ch_rx_spec;
   z8030_scc_channel u_cha (
     .clk(clk), .pclk_rise(pclk_rise),
     .rxd(rxd[0]), .cts_n(cts_n[0]), .dcd_n(dcd_n[0]), .trxc_rise(trxc_rise[0]), .trxc_fall(trxc_fall[0]), .rxc_rise(rxc_rise[0]), .rxc_fall(rxc_fall[0]),
     .txd(ch_txd[0]), .trxc_out_level(ch_trxc_lvl[0]),
     .wr_en(ch_wr[0]), .rd_en(ch_rd[0]), .wr_reg(bus_reg_n), .rd_reg(rd_reg), .wr_data(ad_wr),
     .reset_ch(ch_reset[0]), .reset_hw(pin_reset | wr9_hw),
-    .rd_data(ch_rd_data[0]), .ip_cond(ch_ip_cond[0]), .ext_ie(ch_ext_ie[0]), .rx_spec(ch_rx_spec[0]), .rts_n(ch_rts_n[0]), .dtr_n(ch_dtr_n[0]), .trxc_drive(ch_trxc_drive[0]),
+    .rd_data(ch_rd_data[0]), .ip_cond(ch_ip_cond[0]), .rx_spec(ch_rx_spec[0]), .rts_n(ch_rts_n[0]), .dtr_n(ch_dtr_n[0]), .trxc_drive(ch_trxc_drive[0]),
     .sync_in(sync_in[0]),
     .sync_drive_o(ch_sync_drive[0]), .sync_low_o(ch_sync_low[0]),
     .wreq_mode(ch_wreq_mode[0]), .req_tx(ch_req_tx[0]), .req_rx(ch_req_rx[0]), .tbe(ch_tbe[0]), .rx_any(ch_rx_any[0])
@@ -338,7 +338,7 @@ module z8030_scc (
     .txd(ch_txd[1]), .trxc_out_level(ch_trxc_lvl[1]),
     .wr_en(ch_wr[1]), .rd_en(ch_rd[1]), .wr_reg(bus_reg_n), .rd_reg(rd_reg), .wr_data(ad_wr),
     .reset_ch(ch_reset[1]), .reset_hw(pin_reset | wr9_hw),
-    .rd_data(ch_rd_data[1]), .ip_cond(ch_ip_cond[1]), .ext_ie(ch_ext_ie[1]), .rx_spec(ch_rx_spec[1]), .rts_n(ch_rts_n[1]), .dtr_n(ch_dtr_n[1]), .trxc_drive(ch_trxc_drive[1]),
+    .rd_data(ch_rd_data[1]), .ip_cond(ch_ip_cond[1]), .rx_spec(ch_rx_spec[1]), .rts_n(ch_rts_n[1]), .dtr_n(ch_dtr_n[1]), .trxc_drive(ch_trxc_drive[1]),
     .sync_in(sync_in[1]),
     .sync_drive_o(ch_sync_drive[1]), .sync_low_o(ch_sync_low[1]),
     .wreq_mode(ch_wreq_mode[1]), .req_tx(ch_req_tx[1]), .req_rx(ch_req_rx[1]), .tbe(ch_tbe[1]), .rx_any(ch_rx_any[1])
@@ -448,18 +448,22 @@ module z8030_scc (
 
   // ---- interrupt pending bits -------------------------------------------------
   // One IP bit per source, by level: A Rx, A Tx, A Ext, B Rx, B Tx, B Ext.
-  // Each condition passes two /AS-clocked stages; the third /AS rise sets
-  // its IP bit, and the bit drops as soon as the condition clears.
-  logic [5:0] ip_cond, ip_st0, ip_st1, ip_arm, ip_arm_now, ip;
+  // IP bits change only at an /AS rise. A condition passes two /AS-clocked
+  // stages and the third rise sets its IP bit; the first rise after the
+  // condition clears, even briefly, clears the bit and restarts the stages.
+  logic [5:0] ip_cond, ip_st0, ip_st1, ip_arm, ip_arm_now, ip_clr, ip_held, ip;
   assign ip_cond    = {ch_ip_cond[0], ch_ip_cond[1]};
-  assign ip_arm_now = as_rise ? (ip_arm | ip_st1) & ip_cond : ip_arm;
-  assign ip         = ip_arm_now & ip_cond;
+  assign ip_held    = ip_cond & ~ip_clr;
+  assign ip_arm_now = as_rise ? (ip_arm | ip_st1) & ip_held : ip_arm;
+  assign ip         = ip_arm_now;
   always_ff @(posedge clk) begin
     if (as_rise) begin
       ip_st0 <= ip_cond;
-      ip_st1 <= ip_st0 & ip_cond;
+      ip_st1 <= ip_st0 & ip_held;
       ip_arm <= ip_arm_now;
     end
+    // A clear seen since the last /AS rise.
+    ip_clr <= as_rise ? 6'h00 : ip_clr | ~ip_cond;
     for (int c = 0; c < 2; c++)
       if (ch_reset[c]) begin
         ip_st0[5 - 3 * c -: 3] <= 3'b000;
@@ -470,7 +474,7 @@ module z8030_scc (
 
   // An IUS bit blocks its level and those below.
   logic [5:0] lvl_req;
-  assign lvl_req = ip & {2'b11, ch_ext_ie[0], 2'b11, ch_ext_ie[1]};
+  assign lvl_req = ip;
 
   // The highest request's level, and the IUS bit above all others.
   logic [2:0] lvl;

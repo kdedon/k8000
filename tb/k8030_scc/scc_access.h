@@ -14,7 +14,7 @@
 // poke it SKIP (and F records for it are reported as unknown).
 //
 //   z8030_scc: int_vector int_pending int_latch shift_right ius wr9
-//     ip_cond ip_st0 ip_st1 ip_arm (receive pokes settle the Rx IP bit)
+//     ip_cond ip_st0 ip_st1 ip_arm ip_clr (receive pokes settle the Rx IP bit)
 //   u_cha / u_chb: wr[16] tx_buf tx_buf_empty tx_all_sent rx_fifo_data[3]
 //     rx_fifo_err[3] rx_fifo_len rx_err_sticky rx_held rx_shift_err tx_underrun_eom
 //     baud_counter brg_out brg_reload brg_sync rx_state rx_shift rx_bit_count rx_sub_count
@@ -198,5 +198,6 @@ struct SccAccess {
         set(r->z8030_scc__DOT__ip_st0);
         set(r->z8030_scc__DOT__ip_st1);
         set(r->z8030_scc__DOT__ip_arm);
+        r->z8030_scc__DOT__ip_clr &= (uint8_t)~bit;
     }
 };
