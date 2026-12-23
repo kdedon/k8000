@@ -651,7 +651,7 @@ module z8030_scc_channel (
           end
         end
       end
-      brg_lvl = n_wr[14][0] ? n_brg_out : n_trxc_out_lvl;
+      brg_lvl = n_brg_out;
 
       // DPLL: a 5-bit counter on its source clock's rises. An RxD edge is
       // placed by half counts (the clock is High in a count's first half)
@@ -701,18 +701,19 @@ module z8030_scc_channel (
         default: begin tx_edge = n_dp_fm ? dtf : dtr; tx_mid = n_dp_fm ? dtr : dtf; end
       endcase
 
-      // TRxC as an output echoes the BRG square wave (High for the first
-      // TC+2 counts), the transmit clock, the DPLL's receive output, or the
-      // crystal oscillator (/RTxC), High with the oscillator off.
+      // TRxC as an output echoes, through an inverting buffer, the BRG
+      // square wave (Low for the first TC+2 counts) and the DPLL's outputs;
+      // also a pin transmit clock or the crystal oscillator (/RTxC), High
+      // with the oscillator off.
       if (n_wr[11][2]) begin
         case (n_wr[11][1:0])
-          2'd3: n_trxc_out_lvl = n_dp_rxo;
-          2'd2: n_trxc_out_lvl = brg_lvl;
+          2'd3: n_trxc_out_lvl = ~n_dp_rxo;
+          2'd2: n_trxc_out_lvl = ~n_brg_out;
           2'd1: case (n_wr[11][4:3])
                   2'd0:    n_trxc_out_lvl = rxc_in;
                   2'd1:    ;
-                  2'd2:    n_trxc_out_lvl = brg_lvl;
-                  default: n_trxc_out_lvl = n_dp_txo;
+                  2'd2:    n_trxc_out_lvl = ~n_brg_out;
+                  default: n_trxc_out_lvl = ~n_dp_txo;
                 endcase
           default: n_trxc_out_lvl = !n_wr[11][7] || rxc_in;
         endcase
