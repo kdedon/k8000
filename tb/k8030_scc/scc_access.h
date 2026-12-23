@@ -14,6 +14,7 @@
 // poke it SKIP (and F records for it are reported as unknown).
 //
 //   z8030_scc: int_vector int_pending int_latch shift_right ius wr9
+//     ip_cond ip_st0 ip_st1 ip_arm (receive pokes settle the Rx IP bit)
 //   u_cha / u_chb: wr[16] tx_buf tx_buf_empty tx_all_sent rx_fifo_data[3]
 //     rx_fifo_err[3] rx_fifo_len rx_err_sticky rx_held rx_shift_err tx_underrun_eom
 //     baud_counter brg_out brg_reload brg_sync rx_state rx_shift rx_bit_count rx_sub_count
@@ -183,4 +184,19 @@ struct SccAccess {
     }
     bool poke(const std::string& name, uint64_t v)  { v = canon(name, v); return access(name, v, true); }
     bool peek(const std::string& name, uint64_t& v) { return access(name, v, false); }
+
+    // Poked receive state has no /AS history: after the poke settles,
+    // the channel's Rx IP bit counts as set by the /AS stages.
+    void settlePoke(const std::string& name) {
+        if (name.size() < 3 || (name[0] != 'A' && name[0] != 'B') || name[1] != '_') return;
+        const std::string f = name.substr(2);
+        if (f != "RxFIFOLen" && f.compare(0, 10, "RxFIFOData") != 0 && f != "RxIntForced") return;
+        auto* r = top->rootp;
+        const uint8_t bit = name[0] == 'A' ? 0x20 : 0x04;
+        const uint8_t c = r->z8030_scc__DOT__ip_cond & bit;
+        auto set = [&](auto& reg) { reg = (reg & ~bit) | c; };
+        set(r->z8030_scc__DOT__ip_st0);
+        set(r->z8030_scc__DOT__ip_st1);
+        set(r->z8030_scc__DOT__ip_arm);
+    }
 };

@@ -6,16 +6,14 @@
 // docs/K8030_SCC_TESTS.md for exactly what is compared when.
 //
 // Spec notes:
-//   * /INT is NOT int_pending: the Z8030 clocks its interrupt request
-//     latch with /AS (int_latch <= int_pending & iei at every as_rise; the
-//     INTACK ds_fall can only release it) -- SCC/ESCC UM p.21,
-//     TdAS(INT); /INT needs IEI High (UM 2.4.5.1). int_n = ~int_latch.
-//   * Only a request latched at the acknowledge's /AS takes the
-//     acknowledge ("no additional interrupt requests during an Interrupt
-//     Acknowledge cycle", UM): one arriving later waits for the next /AS.
+//   * /AS sets the IP bits: each condition passes two /AS stages and the
+//     third /AS rise sets its IP bit (TM p.3-1; DS System Timing rows
+//     4, 8-10, 2-3 /AS). /INT is clocked by the same rise
+//     (int_latch <= int_pending & iei), except in an acknowledge cycle;
+//     the acknowledge's ds_fall releases it. /INT needs IEI High (UM 2.4.5.1).
 //   * The AD/CS0/INTACK latch is transparent while /AS is Low and freezes
 //     at as_rise ("latched by the rising edge of AS"); decode at as_rise.
-//   * IEO uses the /AS-latched INTACK (as_intack_n) and int_latch, not the
+//   * IEO uses the /AS-latched INTACK (ack_cyc) and the IP bits, not the
 //     raw intack_n pin.
 //   * Hardware reset values are the UM reset table (see the channel
 //     reset block); WR9 D5:D2 clear, D1:D0 (NV, VIS) and WR2 unaffected.
@@ -68,7 +66,7 @@
 //   3. register read mux (RR0/1/2/3/8/10/12/13/15 and their images) +
 //      write core; WR2 and WR9 are the chip's; WR9 D7:6 reset commands
 //   4. INTACK: vector at DS(fall) if IEI, IUS latch, RR2 modification
-//   5. INT_n = ~int_latch (IEI in the latch); IEO = ~DLC & iei & (ius == 0) & ~(as_intack & int_latch)
+//   5. IP stages; INT_n = ~int_latch (IEI in the latch); IEO = ~DLC & iei & (ius == 0) & ~(ack_cyc & MIE & IP)
 //   6. two channel instances (rtl/k8030_scc/z8030_scc_channel.sv)
 //
 // Harness contract (tb/k8030_scc/scc_access.h peeks/pokes these by hierarchical
@@ -255,8 +253,9 @@ module z8030_scc (
       ds_cs1 <= cs1;
     end
 
-    // /INT is clocked by /AS, selected or not; a Low IEI blocks it.
-    if (as_rise) int_latch <= int_latch_now;
+    // /INT is clocked by /AS, selected or not, outside an acknowledge
+    // cycle; a Low IEI blocks it.
+    if (as_rise && as_intack_n) int_latch <= int_pending & iei;
 
     res_cnt <= !hw_reset ? 2'd0 : (pclk_rise && !res_cnt[1]) ? res_cnt + 2'd1 : res_cnt;
     bus_active <= bus_active_n;
@@ -275,7 +274,7 @@ module z8030_scc (
         ad_drive_q <= 1'b1;
       end
       if (ack) begin
-        ius <= ius_ack;
+        ius <= ius | (6'h01 << lvl);
         if (!wr9[1]) begin
           ad_out_q   <= wr9[0] ? mod_vec : int_vector;
           ad_drive_q <= 1'b1;
@@ -286,9 +285,8 @@ module z8030_scc (
         if (bus_reg_n == 4'd0 && ad_wr[5:3] == 3'd7) ius <= ius & ~ius_top;
         if (bus_reg_n == 4'd0 && bus_ch_n && ad_wr[1]) shift_right <= ad_wr[0];
       end
-      // An acknowledge re-latches /INT from the request left after it; a
-      // request newer than the acknowledge's /AS waits for the next one.
-      if (ds_fall_p && !as_intack_now) int_latch <= int_latch_now & pend_ack & ds_iei_now;
+      // The acknowledged request releases /INT.
+      if (ack) int_latch <= 1'b0;
       if (ds_rise_p || intack_rise_p) ad_drive_q <= 1'b0;
     end else begin
       if (as_fall)     pend_as_fall     <= 1'b1;
@@ -321,15 +319,15 @@ module z8030_scc (
   logic [1:0] ch_req_tx, ch_req_rx, ch_tbe, ch_rx_any;
   logic [7:0] ch_rd_data [2];
   logic [1:0] ch_rts_n, ch_dtr_n, ch_trxc_drive;
-  logic [2:0] ch_rr3 [2];
-  logic [3:0] ch_int_req [2];
+  logic [2:0] ch_ip_cond [2];
+  logic [1:0] ch_ext_ie, ch_rx_spec;
   z8030_scc_channel u_cha (
     .clk(clk), .pclk_rise(pclk_rise),
     .rxd(rxd[0]), .cts_n(cts_n[0]), .dcd_n(dcd_n[0]), .trxc_rise(trxc_rise[0]), .trxc_fall(trxc_fall[0]), .rxc_rise(rxc_rise[0]), .rxc_fall(rxc_fall[0]),
     .txd(ch_txd[0]), .trxc_out_level(ch_trxc_lvl[0]),
     .wr_en(ch_wr[0]), .rd_en(ch_rd[0]), .wr_reg(bus_reg_n), .rd_reg(rd_reg), .wr_data(ad_wr),
     .reset_ch(ch_reset[0]), .reset_hw(pin_reset | wr9_hw),
-    .rd_data(ch_rd_data[0]), .rr3_ip(ch_rr3[0]), .int_req(ch_int_req[0]), .rts_n(ch_rts_n[0]), .dtr_n(ch_dtr_n[0]), .trxc_drive(ch_trxc_drive[0]),
+    .rd_data(ch_rd_data[0]), .ip_cond(ch_ip_cond[0]), .ext_ie(ch_ext_ie[0]), .rx_spec(ch_rx_spec[0]), .rts_n(ch_rts_n[0]), .dtr_n(ch_dtr_n[0]), .trxc_drive(ch_trxc_drive[0]),
     .sync_in(sync_in[0]),
     .sync_drive_o(ch_sync_drive[0]), .sync_low_o(ch_sync_low[0]),
     .wreq_mode(ch_wreq_mode[0]), .req_tx(ch_req_tx[0]), .req_rx(ch_req_rx[0]), .tbe(ch_tbe[0]), .rx_any(ch_rx_any[0])
@@ -340,7 +338,7 @@ module z8030_scc (
     .txd(ch_txd[1]), .trxc_out_level(ch_trxc_lvl[1]),
     .wr_en(ch_wr[1]), .rd_en(ch_rd[1]), .wr_reg(bus_reg_n), .rd_reg(rd_reg), .wr_data(ad_wr),
     .reset_ch(ch_reset[1]), .reset_hw(pin_reset | wr9_hw),
-    .rd_data(ch_rd_data[1]), .rr3_ip(ch_rr3[1]), .int_req(ch_int_req[1]), .rts_n(ch_rts_n[1]), .dtr_n(ch_dtr_n[1]), .trxc_drive(ch_trxc_drive[1]),
+    .rd_data(ch_rd_data[1]), .ip_cond(ch_ip_cond[1]), .ext_ie(ch_ext_ie[1]), .rx_spec(ch_rx_spec[1]), .rts_n(ch_rts_n[1]), .dtr_n(ch_dtr_n[1]), .trxc_drive(ch_trxc_drive[1]),
     .sync_in(sync_in[1]),
     .sync_drive_o(ch_sync_drive[1]), .sync_low_o(ch_sync_low[1]),
     .wreq_mode(ch_wreq_mode[1]), .req_tx(ch_req_tx[1]), .req_rx(ch_req_rx[1]), .tbe(ch_tbe[1]), .rx_any(ch_rx_any[1])
@@ -448,12 +446,31 @@ module z8030_scc (
     end
   end
 
-  // ---- interrupt priority ----------------------------------------------------
-  // One request and one IUS bit per level, highest first: A Rx, A Tx,
-  // A Ext, B Rx, B Tx, B Ext. An IUS bit blocks its level and those below.
+  // ---- interrupt pending bits -------------------------------------------------
+  // One IP bit per source, by level: A Rx, A Tx, A Ext, B Rx, B Tx, B Ext.
+  // Each condition passes two /AS-clocked stages; the third /AS rise sets
+  // its IP bit, and the bit drops as soon as the condition clears.
+  logic [5:0] ip_cond, ip_st0, ip_st1, ip_arm, ip_arm_now, ip;
+  assign ip_cond    = {ch_ip_cond[0], ch_ip_cond[1]};
+  assign ip_arm_now = as_rise ? (ip_arm | ip_st1) & ip_cond : ip_arm;
+  assign ip         = ip_arm_now & ip_cond;
+  always_ff @(posedge clk) begin
+    if (as_rise) begin
+      ip_st0 <= ip_cond;
+      ip_st1 <= ip_st0 & ip_cond;
+      ip_arm <= ip_arm_now;
+    end
+    for (int c = 0; c < 2; c++)
+      if (ch_reset[c]) begin
+        ip_st0[5 - 3 * c -: 3] <= 3'b000;
+        ip_st1[5 - 3 * c -: 3] <= 3'b000;
+        ip_arm[5 - 3 * c -: 3] <= 3'b000;
+      end
+  end
+
+  // An IUS bit blocks its level and those below.
   logic [5:0] lvl_req;
-  assign lvl_req = {ch_int_req[0][3], ch_int_req[0][1], ch_int_req[0][0],
-                    ch_int_req[1][3], ch_int_req[1][1], ch_int_req[1][0]};
+  assign lvl_req = ip & {2'b11, ch_ext_ie[0], 2'b11, ch_ext_ie[1]};
 
   // The highest request's level, and the IUS bit above all others.
   logic [2:0] lvl;
@@ -472,27 +489,26 @@ module z8030_scc (
   logic [2:0] src;
   always_comb begin
     case (lvl)
-      3'd5:    src = {2'b11, ch_int_req[0][2]};
+      3'd5:    src = {2'b11, ch_rx_spec[0]};
       3'd4:    src = 3'b100;
       3'd3:    src = 3'b101;
-      3'd2:    src = {2'b01, ch_int_req[1][2]};
+      3'd2:    src = {2'b01, ch_rx_spec[1]};
       3'd1:    src = 3'b000;
       default: src = 3'b001;
     endcase
   end
 
-  logic [5:0] ius_ack;
   logic [7:0] mod_vec;
-  logic       mie, ack, pend_ack, int_latch_now;
+  logic       mie, ack, ack_cyc, ack_cyc_now;
   assign mie         = wr9[3];
   assign int_pending = mie & |lvl_req & ~|(ius >> lvl);
-  // The /INT latch as a service in the same sample as the /AS rise sees it.
-  assign int_latch_now = as_rise ? int_pending & iei : int_latch;
-  // An acknowledge needs IEI High at the /DS fall and the request latched
-  // at its /AS.
-  assign ack       = pclk_rise & ds_fall_p & ~as_intack_now & ds_iei_now & int_latch_now & int_pending;
-  assign ius_ack   = ack ? ius | (6'h01 << lvl) : ius;
-  assign pend_ack  = mie & |lvl_req & ~|(ius_ack >> lvl);
+  // An /AS rise with INTACK Low starts an acknowledge cycle, which lasts
+  // to the next /AS rise.
+  assign ack_cyc_now = as_rise ? ~as_intack_n : ack_cyc;
+  always_ff @(posedge clk) ack_cyc <= ack_cyc_now & ~pin_reset & ~wr9_hw;
+  // An acknowledge needs IEI High at the /DS fall; it takes the highest
+  // IP bit with no IUS at or above it.
+  assign ack       = pclk_rise & ds_fall_p & ~as_intack_now & ds_iei_now & int_pending;
   // Status High puts the code bit-reversed in V6:V4, Status Low in V3:V1.
   assign mod_vec   = wr9[4] ? {int_vector[7], src[0], src[1], src[2], int_vector[3:0]}
                             : {int_vector[7:4], src, int_vector[0]};
@@ -508,7 +524,7 @@ module z8030_scc (
   always_comb begin
     case (rd_reg)
       4'd2:    rd_mux = bus_ch_n ? rr2_vec : int_vector;
-      4'd3:    rd_mux = bus_ch_n ? 8'h00 : {2'b00, ch_rr3[0], ch_rr3[1]};
+      4'd3:    rd_mux = bus_ch_n ? 8'h00 : {2'b00, lvl_req};
       default: rd_mux = ch_rd_data[bus_ch_n];
     endcase
   end
@@ -518,8 +534,9 @@ module z8030_scc (
     ad_out     = ad_out_q;
     ad_drive   = ad_drive_q & ~ds_n;   // release on /DS High is combinational
     int_n      = ~int_latch;
-    // A requesting SCC holds IEO Low through an acknowledge; DLC forces it Low.
-    ieo        = ~wr9[2] & iei & (ius == 6'h00) & ~(~as_intack_now & int_latch);
+    // An SCC with an IP bit set holds IEO Low through an acknowledge
+    // cycle; DLC forces it Low.
+    ieo        = ~wr9[2] & iei & (ius == 6'h00) & ~(ack_cyc_now & mie & |lvl_req);
     txd        = ch_txd;
     rts_n      = ch_rts_n;
     dtr_n      = ch_dtr_n;

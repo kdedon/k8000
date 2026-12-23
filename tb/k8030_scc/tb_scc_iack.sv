@@ -12,6 +12,8 @@
 // acknowledge ("no additional interrupt requests during an Interrupt
 // Acknowledge cycle", UM0109).
 //
+// A condition sets its IP bit at the third /AS rise after it.
+//
 // Run: make test-scc-iack
 
 `default_nettype none
@@ -109,14 +111,14 @@ module tb_scc_iack;
     wr(1, 2, 8'h80); wr(1, 1, 8'h01); wr(1, 9, 8'h08);
 
     $display("[1] upstream DCD IP, acknowledged and left under service");
-    dcd_up[0] = 1'b0; repeat (4) phase(); other_cycle();
+    dcd_up[0] = 1'b0; repeat (4) phase(); repeat (3) other_cycle();
     ack_as(); ack_ds(v, drv);
     ck(v == 8'h40 && drv == 2'b01, $sformatf("upstream acknowledge reads %02h from the upstream SCC", v));
     other_cycle();
     ck(!ieo[0], "upstream IEO Low while its IUS is set");
 
     $display("[2] downstream DCD IP with IEI Low");
-    dcd_dn[0] = 1'b0; repeat (4) phase(); other_cycle();
+    dcd_dn[0] = 1'b0; repeat (4) phase(); repeat (3) other_cycle();
     ck(int_n[1] && vi_n, "downstream /INT High while IEI is Low; /VI High");
 
     $display("[3] upstream service ends: Reset Ext/Status, Reset Highest IUS");
@@ -128,7 +130,7 @@ module tb_scc_iack;
     ck(v == 8'h80 && drv == 2'b10, $sformatf("downstream acknowledge reads %02h from the downstream SCC", v));
     wr(1, 0, 8'h10); wr(1, 0, 8'h38);
 
-    $display("[4] a request after the acknowledge's /AS waits for the next /AS");
+    $display("[4] a request after the acknowledge's /AS waits for its /AS stages");
     dcd_up[0] = 1'b1; repeat (4) phase(); other_cycle();
     wr(0, 0, 8'h10); other_cycle();
     ck(&int_n, "no request before the acknowledge");
@@ -138,8 +140,10 @@ module tb_scc_iack;
     ck(drv == 2'b00 && g[0].u.ius == 6'h00, $sformatf("no SCC answers: drivers %02b, upstream IUS %02h",
        drv, g[0].u.ius));
     ck(int_n[0], "upstream /INT still High after the acknowledge");
+    repeat (2) other_cycle();
+    ck(int_n[0], "upstream /INT High through two /AS stages");
     other_cycle();
-    ck(!int_n[0], "upstream /INT Low at the next /AS");
+    ck(!int_n[0], "upstream /INT Low at the third /AS");
     ack_as(); ack_ds(v, drv);
     ck(v == 8'h40 && drv == 2'b01, $sformatf("next acknowledge reads %02h from the upstream SCC", v));
 

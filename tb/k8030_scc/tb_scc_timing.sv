@@ -278,6 +278,8 @@ module tb_scc_timing;
     scc_write(CH_A, 9, 8'h08);    // MIE, NV = 0, VIS = 0
     dcd_n[CH_A] = 1'b0;
     repeat (4) phase();
+    // Two /AS stages; the acknowledge's /AS rise sets the IP bit.
+    repeat (2) begin as_n = 1'b0; phase(); as_n = 1'b1; phase(); end
     as_n = 1'b0; intack_n = 1'b0;                                              phase();
     as_n = 1'b1;                                                              phase();
     ds_n = 1'b0;                                                              phase();

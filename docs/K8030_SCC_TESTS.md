@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (232 files from 155 tests); make fragment
+`vectors/k8030_scc/*.vec` (233 files from 156 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -66,7 +66,10 @@ Pokes and final state use register-inventory names: chip-level bare
 (`IntVector IntPending ShiftRight IUSMask`), per channel `A_`/`B_`, arrays
 suffixed with the index (`A_WR5`, `B_RxFIFOData2`). `scc_access.h` maps
 every name to an RTL register or marks it vector-only; an unknown name SKIPs the vector (poke) or
-fails it (F). Inventory `TxD` is the TxD output register.
+fails it (F). Inventory `TxD` is the TxD output register. A poke of
+receive state (`RxFIFOLen`, `RxFIFOData`, `RxIntForced`) has no /AS
+history: the harness sets that channel's Rx IP stages to the condition the
+poke leaves.
 
 ### Clocking
 
@@ -186,6 +189,10 @@ vector, except the controls named, fails on the RTL before its change.
   bus moves for read margin of at least 2 PCLK, TestPins_SDLCParityRx's
   bus program 4 records later, TestPins_WReqWaitRx's /DS lengthened)
   listed in the commit. Page-undefined internal final fields dropped.
+* IP bits at the /AS stages (rows 9, 15): TestPins_ExtStatusDCDPulse
+  (a /DCD pulse between two /AS rises). 28 interrupt vectors re-derived
+  from the reference model with the /AS rule; bus programs given idle /AS
+  pulses where a service would precede /INT, listed in the commit.
 * Error Reset with an unheld exit character (row 47):
   TestPins_SDLCErrorResetUnlockedHead, TestPins_AsyncErrorResetUnlockedParity,
   TestPins_SDLCErrorResetLosesSpecial.
@@ -198,7 +205,7 @@ vector, except the controls named, fails on the RTL before its change.
 
 ## What is covered
 
-232 files from 155 tests, all PASS. 179 are pure pin vectors (`F POKES
+233 files from 156 tests, all PASS. 180 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -207,7 +214,7 @@ alone is 40, one per phase offset).
 | bus interface | TestTickPinsCSGatesBus, TestTickPinsReadRR0, TestTickPinsDirectWrite, TestTickPinsOneAccessPerAS, TestTickPinsRWAndCS1AtDSFall, TestPins_ReadFloatsAtDSRise, TestPins_CSGatesBothHalves, TestPins_AddressLatchedAtASRise, TestPins_ShiftRightAddressing, TestPins_StrayDSIgnored, TestPins_ReadRegisterImages |
 | resets | TestPins_HardwareResetViaASDS, TestPins_BriefASDSOverlapIsNotReset, TestPins_WR9Resets, TestPins_WR9HardwareResetKeepsShiftRight |
 | interrupts and acknowledge | TestTickPinsINTOnRxAvailable, TestTickPinsINTACKVector, TestTickPinsIEIBlocksINTACK, TestINTACKVectorFloatsAtDSRise, TestG81_12_IEOIntackAndDLC, TestW2_19_NVFloatsADDuringINTACK (2), TestTickPinsRXInterruptUnderALConfig, TestPins_TxInterrupt, TestPins_RxInterruptINTACKAndIUS, TestPins_RxIntFirstCharOneShot, TestPins_RR3RxIPFollowsInterrupt (2), TestPins_AckTakesOnlyASLatchedRequest, TestPins_IEILowHoldsINT, TestPins_RR2BStatusAfterNVAck, TestPins_RR2BPollingMIEOff |
-| ext/status, modem | TestPins_ExtStatusDCD, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold, TestPins_SyncInputAsync, TestPins_DTRReqAsync, TestPins_DTRReqSyncCRC, TestPins_DTRReqIdleWrite, TestPins_WReqTxRequest, TestPins_WReqRxRequest, TestPins_WReqWaitTx, TestPins_WReqWaitRx, TestPins_WReqTxSyncCRC, TestPins_WReqTxShortDS, TestPins_ExtStatusReclose |
+| ext/status, modem | TestPins_ExtStatusDCD, TestPins_ExtStatusDCDPulse, TestPins_Break, TestPins_AutoEnablesCTS, TestPins_AutoEnablesRTSHold, TestPins_SyncInputAsync, TestPins_DTRReqAsync, TestPins_DTRReqSyncCRC, TestPins_DTRReqIdleWrite, TestPins_WReqTxRequest, TestPins_WReqRxRequest, TestPins_WReqWaitTx, TestPins_WReqWaitRx, TestPins_WReqTxSyncCRC, TestPins_WReqTxShortDS, TestPins_ExtStatusReclose |
 | Local Loopback, Auto Echo | TestPins_LocalLoopbackAsync, TestPins_LocalLoopbackCTSInterrupt, TestPins_AutoEchoAsync, TestPins_AutoEchoDCDGates, TestPins_LoopbackAndEchoBoth |
 | BRG and clock mux | TestPins_ZeroCount, TestPins_ZeroCountIEOff, TestPins_BRGTimeConstant (2), TestPins_BRGTimeConstantAtReload, TestPins_BRGChannelResetKeepsCount, TestPins_BRGHardwareResetLoadClock, TestPins_BRGRestartResumesCount, TestPins_BRGStartUp, TestPins_TRxCOutBRG, TestPins_TRxCEchoBRGOff, TestPins_TRxCDirection, TestG81_8_BRGSourceRTxC, TestG81_8_ClockMuxRouting (2) |
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
@@ -273,7 +280,7 @@ source is silent; the reading taken is stated.
 
 | # | item | source | verdict | behaviour / vectors |
 |---|---|---|---|---|
-| 1 | DCD/CTS synchroniser depth | z8030 p.633 pin descriptions (Schmitt, pulse detect); p.647 row 21 TwEXT 200 ns; 1988 DB p.280 row 10b TdEXT(INT) = 2..3 /AS units | OPEN | one PCLK from pin to detect |
+| 1 | DCD/CTS synchroniser depth | z8030 p.633 pin descriptions (Schmitt, pulse detect); p.647 row 21 TwEXT 200 ns; 1988 DB p.280 row 10b TdEXT(INT) = 2..3 /AS units; TM PDF p.94 (printed 7-19) "Any transition" | SPEC; INFERRED (no stage inside the chip) | a transition closes the ext/status latches on the master clock it happens; /INT then follows the /AS stages (row 15). The system top's synchroniser is the only depth. TestPins_ExtStatusDCDPulse |
 | 2 | Auto Enables with /CTS High | z8030 p.633 "a Low on the inputs enables the respective transmitters"; UM p.95/p.110 "/CTS High, the transmitter is disabled"; UM p.102, p.153 WR5 D3: a disabled transmitter completes the character in progress | SPEC | the TBR-to-TSR handoff and a character start wait for /CTS; TxD marks; a frame in progress completes; All Sent needs the TBR empty. TestPins_AutoEnablesCTS, TestPins_TxDisableCompletesCharacter |
 | 3 | DCD/CTS state after reset | UM p.26-27 reset table: RR0 D3/D5 = X | SPEC | latches and sync at the pin level |
 | 4 | WR0 command timing | z8030 p.645 recovery time 6 TcPC + 200 ns; UM p.28 | SPEC | runs in the PCLK step that services the write; no pin effect before the next access |
@@ -281,13 +288,13 @@ source is silent; the reading taken is stated.
 | 6 | external clock pins | z8030 p.633 RTxC/TRxC; WR11 p.644 | SPEC | TestG81_8_* drive /RTxC and /TRxC |
 | 7 | reset register values | UM p.26-27 reset table and bit text (WR15 p.173, WR14 D4 p.171, WR11 p.74/80, RR1 p.179) | SPEC | WR0 = 0, WR1 &= 24, WR3 &= FE, WR4 \|= 04, WR5 &= 61, WR10 (hardware 0 / channel &= 60), WR11 (hardware 08 / channel kept), WR14 (hardware 20 / channel D5 = 1, D4:2 = 0), WR15 = F8, WR9 D5:2 clear, D1:0 kept, WR2 kept, IUS clear, Shift Left; RR1 D3:1 = 011 in Async. WR14 D4: the table prints 1, the bit text says reset to 0; 0 is taken. TestPins_HardwareResetViaASDS, TestPins_WR9Resets |
 | 8 | address, CS0, INTACK latch | z8030 p.645 "latched by the rising edge of AS"; p.633; UM p.21 | SPEC | transparent while /AS is Low, frozen at the rise; decode at the rise. TestPins_AddressLatchedAtASRise |
-| 9 | /INT timing | UM p.21 "the IP bits in the Z80X30 are updated by /AS ... may delay interrupt requests if the processor does not supply /AS strobes"; "/INT ... goes inactive in response to the falling edge of /DS"; z8030 p.648 row 28 TdAS(INT); 1988 DB p.280 rows 4b/8b/10b in /AS units | SPEC | the request copied to the /INT latch at every /AS rise; released at the acknowledge /DS fall |
+| 9 | /INT timing | TM PDF p.26 (printed 3-1) "AS is used by the interrupt section to set the Interrupt Pending (IP) bits"; TM PDF p.38 (printed 4-3) no /INT during an acknowledge; UM p.21 "/INT ... goes inactive in response to the falling edge of /DS"; DS PDF p.21 (printed 651) rows 4, 8-10 in /AS units | SPEC; INFERRED (the third /AS rise; the release at the next /AS rise) | each IP condition passes two /AS stages and the IP bit sets at the third /AS rise, /INT with it; an IP bit drops with its condition, /INT at the next /AS rise; an /AS rise with /INTACK Low leaves /INT as it is; the acknowledge's /DS fall releases it. TestPins_ExtStatusDCD, TestPins_ExtStatusDCDPulse, TestPins_RxInterruptINTACKAndIUS, TestPins_AckTakesOnlyASLatchedRequest |
 | 10 | IEO and /INTACK | z8030 p.633 "INTACK is latched by the rising edge of AS"; p.648 row 35 TdAS(IEO) | SPEC | IEO uses the /AS-latched INTACK and the /INT latch. TestG81_12_IEOIntackAndDLC |
 | 11 | /RTS with Auto Enables | z8030 p.633 RTS: "When the RTS bit is reset in the Asynchronous mode and Auto Enable is on, the signal goes High after the transmitter is empty"; UM p.95, p.154 | SPEC | a 1-to-0 write of WR5 D1 in Async with Auto Enables holds /RTS Low until TSR and TBR are empty. A bit that was never set does not assert the pin. TestPins_AutoEnablesRTSHold |
 | 12 | RR1 D0 All Sent | z8030 p.643 WR4 D3:2 = 00 sync modes; UM p.187 "always set in synchronous and SDLC modes" | SPEC | sync case is WR4 D3:2 = 00. TestPins_AutoEnablesCTS |
 | 13 | acknowledge vector drive and float | z8030 p.646 Fig 14, p.648 rows 30-31 TdDSA(DR), row 23 TdDS(DRz); UM p.21 IUS set at the /DS fall if IEI High | SPEC | TestINTACKVectorFloatsAtDSRise, TestW2_19_NVFloatsADDuringINTACK |
 | 14 | IEI/IEO settle | z8030 p.648 rows 32-35, note 5 | SPEC | settles between the /AS rise and the /DS fall; IEI sampled at the /DS fall |
-| 15 | /INT latency vs spec minimum | 1988 DB p.280 row 10b TdEXT(INT) min 2 /AS units, TdRXC(INT) 8 TcPC + 2 /AS; DS PDF p.21 (printed 651) System Timing rows 1-2, 4 | SPEC (receive load); OPEN (the /AS stages) | the receive load, RR0 D0 and the Rx IP condition at S+8 async / S+9 sync (S+1 more on the BRG or DPLL), the receive /W//REQ at the next PCLK fall; /INT still follows the IP condition at the next /AS, not the 2-3 /AS of rows 4, 8-10 |
+| 15 | /INT latency vs spec minimum | 1988 DB p.280 row 10b TdEXT(INT) min 2 /AS units, TdRXC(INT) 8 TcPC + 2 /AS; DS PDF p.21 (printed 651) System Timing rows 1-2, 4 | SPEC; INFERRED (the third /AS rise) | the receive load, RR0 D0 and the Rx IP condition at S+8 async / S+9 sync (S+1 more on the BRG or DPLL), the receive /W//REQ at the next PCLK fall; the IP bit and /INT at the third /AS rise after the condition, (2, 3] /AS (rows 4, 8-10); /DCD, /CTS and /SYNC transitions counted on the master clock they happen |
 | 16 | reset stretch (4-5 PCLK, accesses ignored) | UM p.26 | OPEN | not built; no vector accesses inside the window |
 | 17 | /AS+/DS reset qualified by width | z8030 p.648 row 39 TwRES "AS and DS Coincident Low for Reset" >= 250 ns vs rows 37/38 "Delay for No Reset" (15-30 ns) | SPEC | reset after two PCLK rises with both strobes Low, so a bus turnaround overlap does not wipe the chip. The threshold is a choice: at 6 MHz PCLK, 250 ns spans one or two rises and 30 ns zero or one. Counting master clocks against 250 ns would separate the bands. TestPins_BriefASDSOverlapIsNotReset, tb_scc_timing [5], [6] |
 | 18 | a /DS fall is a data strobe only after an /AS rise | z8030 p.645 read/write timing (address phase ends at the /AS rise, data phase from the /DS fall after it); rows 37/38 | SPEC | the /DS capture is gated on /AS High |
@@ -323,11 +330,10 @@ source is silent; the reading taken is stated.
 
 ## Known gaps
 
-* Rows 1, 5, 16 OPEN, 15 in part; rows 20, 23, 25-28 and 30-47 INFERRED in whole or part.
-* OPEN, with row 15: System Timing DS PDF p.21 (printed 651) rows 1-2
-  (TdRXC(REQ), TdRXC(W)) are built; row 4's /AS stages and rows 5-10
-  (TdTXC(REQ), TdTXC(W), TdTXC(DRQ), TdTXC(INT), TdSY(INT), TdEXT(INT))
-  are not.
+* Rows 5, 16 OPEN; rows 1, 9, 15, 20, 23, 25-28 and 30-47 INFERRED in whole or part.
+* OPEN: System Timing DS PDF p.21 (printed 651) rows 1-2, 4, 9 and 10
+  are built (rows 1, 9, 15); the transmit rows 5-8 (TdTXC(REQ), TdTXC(W),
+  TdTXC(DRQ), TdTXC(INT)) are not.
 * Not built: SDLC Loop in FM.
 * Local Loopback and Auto Echo are vectored in async x16 only: no sync,
   SDLC or x1 coded case, no Send Break in either mode, no /DCD toggle.

@@ -13,8 +13,7 @@
 // Blocks:
 //   1. WR write / RR read mux (via top)
 //   2. WR0 command
-//   3. DCD/CTS sync + ext/status latch
-//      one sync stage (dcd_sync1, cts_sync1) of latency.
+//   3. DCD/CTS/SYNC transitions + ext/status latch
 //   4. BRG down counter + WR11 mux
 //   5. TX FSM (idle..pending)
 //   6. RX FSM + 3-deep FIFO + latches
@@ -47,8 +46,9 @@ module z8030_scc_channel (
   input  logic        reset_ch,      // channel reset (WR9 command or hardware)
   input  logic        reset_hw,      // ... the hardware flavour
   output logic [7:0]  rd_data,       // RR0/1/8/10/12/13/15; others read 0
-  output logic [2:0]  rr3_ip,        // {Rx, Tx, Ext/Status} IP, each gated by its enable
-  output logic [3:0]  int_req,       // {Rx fires, Rx is special, Tx, Ext/Status} for /INT
+  output logic [2:0]  ip_cond,       // {Rx, Tx, Ext/Status} interrupt conditions
+  output logic        ext_ie,        // WR1 D0, Ext/Status interrupt enable
+  output logic        rx_spec,       // the Rx condition is a special one
   output logic        rts_n,         // WR5 D1, held Low under Auto Enables until sent
   output logic        dtr_n,         // WR5 D7, or the transmit request (WR14 D2)
   output logic        trxc_drive,    // WR11 D2, unless /TRxC is a clock source
@@ -230,9 +230,6 @@ module z8030_scc_channel (
       default: rx_fire = 1'b0;
     endcase
   end
-  // RR3's Rx IP is the condition that drives the interrupt.
-  assign rr3_ip  = {rx_avail & rx_fire, tx_ip & wr[1][1], ext_ip & wr[1][0]};
-  assign int_req = {rr3_ip[2], rx_special, rr3_ip[1:0]};
 
   // ---- next state ----------------------------------------------------------
   // Bus side first (reset, register write, WR0 command), then -- on a PCLK
@@ -287,6 +284,16 @@ module z8030_scc_channel (
   assign rtxc_up   = ~prev_rtxc & rxc_in;
   assign trxc_up   = ~prev_trxc & trxc_in;
   assign brk_now   = reset_ch ? 1'b0 : rx_break;
+
+  // The conditions behind the IP bits, which the /AS stages set. A pin
+  // transition counts in the master clock it happens.
+  logic ext_pin_edge;
+  assign ext_pin_edge = ((is_ext_sync(wr[4][5:2]) || !sync_mode) && !wr[11][7] &&
+                         sync_pin != sync_in && wr[15][4]) ||
+                        ((dcd_now != dcd_sync1) && wr[15][3]) || ((cts_now != cts_sync1) && wr[15][5]);
+  assign ip_cond = {rx_avail & rx_fire, tx_ip & wr[1][1], ext_ip | ext_pin_edge};
+  assign ext_ie  = wr[1][0];
+  assign rx_spec = rx_special;
 
   // The transmitter's line: NRZI and FM drive the coded line in any x1
   // mode; Send Break holds it Low; Loop Mode off loop passes RxD through.
@@ -643,19 +650,19 @@ module z8030_scc_channel (
       if (!rx_err_rst) n_rx_held = rx_fifo_err[0][3:2];
     end
 
+    // /SYNC: in External Sync and async both edges are ext/status
+    // transitions, none with the crystal oscillator. /DCD, /CTS and /SYNC
+    // transitions close the latch as they happen, on any master clock.
+    sync_edge = (is_ext_sync(n_wr[4][5:2]) || n_wr[4][3:2] != 2'b00) && !n_wr[11][7] &&
+                n_sync_pin != sync_in && n_wr[15][4];
+    dc_edge   = ((dcd_now != n_dcd_sync) && n_wr[15][3]) ||
+                ((cts_now != n_cts_sync) && n_wr[15][5]);
+    n_sync_pin = sync_in;
+    n_dcd_sync = dcd_now; n_cts_sync = cts_now;
+    if (sync_edge || dc_edge) `SCC_EXT_RAISE
+
     if (pclk_rise) begin
       n_crc_end = 1'b0;
-      // /SYNC: in External Sync and async both edges are ext/status
-      // transitions, none with the crystal oscillator. DCD/CTS: one PCLK
-      // from pin to detection. All three are taken before the latch
-      // closes, so edges in one PCLK close it once over the new values.
-      sync_edge = (is_ext_sync(n_wr[4][5:2]) || n_wr[4][3:2] != 2'b00) && !n_wr[11][7] &&
-                  n_sync_pin != sync_in && n_wr[15][4];
-      dc_edge   = ((dcd_now != n_dcd_sync) && n_wr[15][3]) ||
-                  ((cts_now != n_cts_sync) && n_wr[15][5]);
-      n_sync_pin = sync_in;
-      n_dcd_sync = dcd_now; n_cts_sync = cts_now;
-      if (sync_edge || dc_edge) `SCC_EXT_RAISE
       ext_mid = n_ext_latch_closed; dcd_mid = n_dcd_latch; cts_mid = n_cts_latch;
 
       // BRG: a down counter; at zero the output toggles and the next

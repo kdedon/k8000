@@ -30,9 +30,9 @@
 | CIO vectors | `make test-cio` | 199 of 199 (53 partial, 61 hand-written) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |
 | CIO daisy-chain acknowledge | `make test-cio-iack` | 10 of 10 |
-| SCC vectors | `make test-scc` | 232 of 232 |
+| SCC vectors | `make test-scc` | 233 of 233 |
 | SCC timing | `make test-scc-timing` | 15 of 15 |
-| SCC daisy-chain acknowledge | `make test-scc-iack` | 11 of 11 |
+| SCC daisy-chain acknowledge | `make test-scc-iack` | 12 of 12 |
 | SCC async receive, sender off rate | `make test-scc-async-rx` | 14 of 14 (-3% to +3%, one and two stop bits; +/-10% fails as it must) |
 | FPU vectors | `make test-fpu` | 1381 pass, 1 skip (`X`) |
 | FPU timing | `make test-fpu-timing` | 72 of 72 (reset, snoop, drive windows, the store wait, /BSY at the STOP samples in both overlap modes, queued operations, FRDIV, FRVSUB, FCPF and FCPFX, and /ABORT with CLK.I and CLK.D at the master clock, the acknowledge: IEO, vector window, SV, NV, DLC; the lost-word count) |

@@ -258,6 +258,8 @@ int main(int argc, char** argv) {
             if (!dut.poke(what, v)) { printf("RESULT SKIP %s: unsupported poke %s\n", vecPath.c_str(), what.c_str()); return 2; }
             pokes++;
             top->eval();   // settle combinational outputs on the poked state
+            dut.settlePoke(what);
+            top->eval();
         } else if (tag == "T") {
             std::string sInB, sInAD, sOutB, sOutAD;
             ss >> sInB >> sInAD >> sOutB >> sOutAD;
