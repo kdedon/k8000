@@ -123,6 +123,9 @@ module tb_scc_iack;
 
     $display("[3] upstream service ends: Reset Ext/Status, Reset Highest IUS");
     wr(0, 0, 8'h10); wr(0, 0, 8'h38);
+    // Reset Highest IUS lands at the fourth PCLK rise after its /DS fall
+    // (TM PDF p.26, the recovery time); wr ends after the third.
+    phase();
     ck(ieo[0] && int_n[1], "IEI High: downstream /INT waits for an /AS");
     other_cycle();
     ck(!int_n[1], "downstream /INT Low at the next /AS");

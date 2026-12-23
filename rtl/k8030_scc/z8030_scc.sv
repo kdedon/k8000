@@ -144,9 +144,13 @@ module z8030_scc (
   assign hw_reset    = ~as_n & ~ds_n;
 
   // /AS and /DS Low together resets the chip once held across two PCLK rises.
+  // Once they rise the reset holds through four more PCLK rises, the
+  // fifth after the rise being the first out of it.
   logic [1:0] res_cnt;
-  logic       pin_reset;
-  assign pin_reset = hw_reset & (res_cnt[1] | (res_cnt[0] & pclk_rise));
+  logic [2:0] res_hold;
+  logic       pin_reset, pin_rst_lo, pin_rst_q;
+  assign pin_rst_lo = hw_reset & (res_cnt[1] | (res_cnt[0] & pclk_rise));
+  assign pin_reset  = pin_rst_lo | pin_rst_q | (res_hold != 3'd0);
 
   // The address latch is transparent while /AS is Low; the PCLK-side
   // service sees this record's value, as does IEO.
@@ -199,9 +203,9 @@ module z8030_scc (
   // A register access is serviced at the PCLK rise that sees the /DS fall;
   // a write held by Wait at the first rise that sees its buffer ready, a
   // read held by Wait at the PCLK fall after the receive load.
-  logic       bus_cycle, bus_rd, bus_wr, wait_wr_q, wait_rd_q;
+  logic       bus_cycle, bus_rd, bus_wr, wait_wr_q, wait_rd_q, rst_busy;
   logic [1:0] rx_fall_svc;
-  assign bus_cycle = pclk_rise & ds_fall_p & as_intack_now & bus_active_n & ds_cs1_now;
+  assign bus_cycle = pclk_rise & ds_fall_p & as_intack_now & bus_active_n & ds_cs1_now & ~rst_busy;
   assign bus_rd    = bus_cycle &  ds_rw_now & ~wait_rd_q | (|rx_fall_svc);
   assign bus_wr    = bus_cycle & ~ds_rw_now & ~wait_wr_q;
 
@@ -222,18 +226,52 @@ module z8030_scc (
     endcase
   end
 
-  // WR9 D7:D6: 01 resets B, 10 resets A, 11 is a hardware reset.
-  // The address and select come from flops: /DS falls at least TdAS(DS)
-  // (40 ns) after the /AS rise, so they are latched a clock before the
-  // write is serviced.
-  logic       wr9_cmd, wr9_hw;
-  logic [1:0] ch_reset;
-  assign wr9_cmd  = pclk_rise & ds_fall_p & ~ds_rw_now & ds_cs1_now & as_intack_n
-                  & (pend_as_rise ? ~as_cs_n & (as_ad[4:1] == 4'd9)
-                                  : bus_active & (bus_reg == 4'd9));
-  assign wr9_hw   = wr9_cmd && ad_wr[7:6] == 2'b11;
-  assign ch_reset = {pin_reset | wr9_hw | (wr9_cmd && ad_wr[7:6] == 2'b01),
-                     pin_reset | wr9_hw | (wr9_cmd && ad_wr[7:6] == 2'b10)};
+  // Writes take effect where they land in either channel's queue; WR2,
+  // WR9 and WR0's chip-level commands act here. If both land at one rise
+  // channel B's is taken last.
+  logic [1:0] ch_land;
+  logic [3:0] ch_land_reg [2];
+  logic [7:0] ch_land_dat [2];
+  logic       wr2_land, wr9_land, ius_rst_land, shift_land;
+  logic [7:0] wr2_dat, wr9_dat;
+  logic       shift_dat;
+  always_comb begin
+    wr2_land = 1'b0; wr9_land = 1'b0; ius_rst_land = 1'b0; shift_land = 1'b0;
+    wr2_dat = 8'h00; wr9_dat = 8'h00; shift_dat = 1'b0;
+    for (int c = 0; c < 2; c++)
+      if (ch_land[c]) begin
+        if (ch_land_reg[c] == 4'd2) begin wr2_land = 1'b1; wr2_dat = ch_land_dat[c]; end
+        if (ch_land_reg[c] == 4'd9) begin wr9_land = 1'b1; wr9_dat = ch_land_dat[c]; end
+        if (ch_land_reg[c] == 4'd0 && ch_land_dat[c][5:3] == 3'd7) ius_rst_land = 1'b1;
+        if (ch_land_reg[c] == 4'd0 && c == 1 && ch_land_dat[c][1]) begin
+          shift_land = 1'b1; shift_dat = ch_land_dat[c][0];
+        end
+      end
+  end
+
+  // WR9 D7:D6: 01 resets B, 10 resets A, 11 is a hardware reset. The
+  // reset holds through four more PCLK rises after the landing. While a
+  // reset is held no register access is taken.
+  logic       wr9_hw;
+  logic [1:0] ch_reset, rst_cmd, rst_hw_hold, rst_hw_q;
+  logic [2:0] rst_hold [2];
+  assign wr9_hw   = wr9_land && wr9_dat[7:6] == 2'b11;
+  assign rst_cmd  = {wr9_land && wr9_dat[7:6] != 2'b00 && wr9_dat[7:6] != 2'b10,
+                     wr9_land && wr9_dat[7:6] != 2'b00 && wr9_dat[7:6] != 2'b01};
+  assign rst_busy = pin_reset | (|rst_cmd) | (rst_hold[0] != 3'd0) | (rst_hold[1] != 3'd0);
+  always_comb
+    for (int c = 0; c < 2; c++) begin
+      ch_reset[c]    = pin_reset | rst_cmd[c] | (rst_hold[c] != 3'd0);
+      rst_hw_hold[c] = rst_hold[c] != 3'd0 && rst_hw_q[c];
+    end
+  always_ff @(posedge clk)
+    for (int c = 0; c < 2; c++)
+      if (pin_reset) begin
+        rst_hold[c] <= 3'd0; rst_hw_q[c] <= 1'b0;
+      end else if (rst_cmd[c]) begin
+        rst_hold[c] <= 3'd4; rst_hw_q[c] <= wr9_hw;
+      end else if (pclk_rise && rst_hold[c] != 3'd0)
+        rst_hold[c] <= rst_hold[c] - 3'd1;
 
   always_ff @(posedge clk) begin
     as_q     <= as_n;
@@ -258,6 +296,10 @@ module z8030_scc (
     if (as_rise && as_intack_n) int_latch <= int_pending & iei;
 
     res_cnt <= !hw_reset ? 2'd0 : (pclk_rise && !res_cnt[1]) ? res_cnt + 2'd1 : res_cnt;
+    pin_rst_q <= pin_rst_lo;
+    if (pin_rst_lo)                       res_hold <= 3'd0;
+    else if (pin_rst_q)                   res_hold <= 3'd4;
+    else if (pclk_rise && res_hold != 3'd0) res_hold <= res_hold - 3'd1;
     bus_active <= bus_active_n;
     bus_ch     <= bus_ch_n;
     bus_reg    <= bus_reg_n;
@@ -280,11 +322,9 @@ module z8030_scc (
           ad_drive_q <= 1'b1;
         end
       end
-      if (bus_wr) begin
-        if (bus_reg_n == 4'd2) int_vector <= ad_wr;
-        if (bus_reg_n == 4'd0 && ad_wr[5:3] == 3'd7) ius <= ius & ~ius_top;
-        if (bus_reg_n == 4'd0 && bus_ch_n && ad_wr[1]) shift_right <= ad_wr[0];
-      end
+      if (wr2_land)     int_vector  <= wr2_dat;
+      if (ius_rst_land) ius         <= ius & ~ius_top;
+      if (shift_land)   shift_right <= shift_dat;
       // The acknowledged request releases /INT.
       if (ack) int_latch <= 1'b0;
       if (ds_rise_p || intack_rise_p) ad_drive_q <= 1'b0;
@@ -302,15 +342,16 @@ module z8030_scc (
     // A held access abandoned at /DS rise is dropped.
     if (ds_rise && (ds_rw_now ? wait_rd_q : wait_wr_q)) pend_ds_fall <= 1'b0;
 
-    if (pin_reset || wr9_hw) begin
+    if (pin_reset || wr9_hw || |rst_hw_hold) begin
       ius         <= 6'h00;
       int_latch   <= 1'b0;
     end
     // WR9 Force Hardware Reset keeps the Shift Right/Shift Left bit.
     if (pin_reset) shift_right <= 1'b0;
-    // A hardware reset keeps NV and VIS.
+    // A hardware reset keeps NV and VIS; bits written with the command
+    // take.
     if (pin_reset || wr9_hw) wr9 <= wr9 & 6'h03;
-    if (bus_wr && bus_reg_n == 4'd9) wr9 <= ad_wr[5:0];
+    if (wr9_land) wr9 <= wr9_dat[5:0];
   end
 
   // ---- channels ------------------------------------------------------------
@@ -321,27 +362,35 @@ module z8030_scc (
   logic [1:0] ch_rts_n, ch_dtr_n, ch_trxc_drive;
   logic [2:0] ch_ip_cond [2];
   logic [1:0] ch_rx_spec;
+  // PCLK level: High from its rise to its fall.
+  logic       pclk_hi, pclk_high;
+  always_ff @(posedge clk)
+    if (pclk_rise)      pclk_hi <= 1'b1;
+    else if (pclk_fall) pclk_hi <= 1'b0;
+  assign pclk_high = pclk_rise | pclk_hi & ~pclk_fall;
   z8030_scc_channel u_cha (
-    .clk(clk), .pclk_rise(pclk_rise),
+    .clk(clk), .pclk_rise(pclk_rise), .ds_rise(ds_rise), .ds_up(ds_spent), .ds_fall(ds_strobe),
     .rxd(rxd[0]), .cts_n(cts_n[0]), .dcd_n(dcd_n[0]), .trxc_rise(trxc_rise[0]), .trxc_fall(trxc_fall[0]), .rxc_rise(rxc_rise[0]), .rxc_fall(rxc_fall[0]),
     .txd(ch_txd[0]), .trxc_out_level(ch_trxc_lvl[0]),
     .wr_en(ch_wr[0]), .rd_en(ch_rd[0]), .wr_reg(bus_reg_n), .rd_reg(rd_reg), .wr_data(ad_wr),
-    .reset_ch(ch_reset[0]), .reset_hw(pin_reset | wr9_hw),
+    .reset_ch(ch_reset[0]), .reset_hw(pin_reset | wr9_hw | rst_hw_hold[0]),
     .rd_data(ch_rd_data[0]), .ip_cond(ch_ip_cond[0]), .rx_spec(ch_rx_spec[0]), .rts_n(ch_rts_n[0]), .dtr_n(ch_dtr_n[0]), .trxc_drive(ch_trxc_drive[0]),
     .sync_in(sync_in[0]),
     .sync_drive_o(ch_sync_drive[0]), .sync_low_o(ch_sync_low[0]),
-    .wreq_mode(ch_wreq_mode[0]), .req_tx(ch_req_tx[0]), .req_rx(ch_req_rx[0]), .tbe(ch_tbe[0]), .rx_any(ch_rx_any[0])
+    .wreq_mode(ch_wreq_mode[0]), .req_tx(ch_req_tx[0]), .req_rx(ch_req_rx[0]), .tbe(ch_tbe[0]), .rx_any(ch_rx_any[0]),
+    .land_en(ch_land[0]), .land_reg(ch_land_reg[0]), .land_dat(ch_land_dat[0])
   );
   z8030_scc_channel u_chb (
-    .clk(clk), .pclk_rise(pclk_rise),
+    .clk(clk), .pclk_rise(pclk_rise), .ds_rise(ds_rise), .ds_up(ds_spent), .ds_fall(ds_strobe),
     .rxd(rxd[1]), .cts_n(cts_n[1]), .dcd_n(dcd_n[1]), .trxc_rise(trxc_rise[1]), .trxc_fall(trxc_fall[1]), .rxc_rise(rxc_rise[1]), .rxc_fall(rxc_fall[1]),
     .txd(ch_txd[1]), .trxc_out_level(ch_trxc_lvl[1]),
     .wr_en(ch_wr[1]), .rd_en(ch_rd[1]), .wr_reg(bus_reg_n), .rd_reg(rd_reg), .wr_data(ad_wr),
-    .reset_ch(ch_reset[1]), .reset_hw(pin_reset | wr9_hw),
+    .reset_ch(ch_reset[1]), .reset_hw(pin_reset | wr9_hw | rst_hw_hold[1]),
     .rd_data(ch_rd_data[1]), .ip_cond(ch_ip_cond[1]), .rx_spec(ch_rx_spec[1]), .rts_n(ch_rts_n[1]), .dtr_n(ch_dtr_n[1]), .trxc_drive(ch_trxc_drive[1]),
     .sync_in(sync_in[1]),
     .sync_drive_o(ch_sync_drive[1]), .sync_low_o(ch_sync_low[1]),
-    .wreq_mode(ch_wreq_mode[1]), .req_tx(ch_req_tx[1]), .req_rx(ch_req_rx[1]), .tbe(ch_tbe[1]), .rx_any(ch_rx_any[1])
+    .wreq_mode(ch_wreq_mode[1]), .req_tx(ch_req_tx[1]), .req_rx(ch_req_rx[1]), .tbe(ch_tbe[1]), .rx_any(ch_rx_any[1]),
+    .land_en(ch_land[1]), .land_reg(ch_land_reg[1]), .land_dat(ch_land_dat[1])
   );
 
   // ---- /W//REQ -----------------------------------------------------------------
@@ -351,24 +400,24 @@ module z8030_scc (
   // Wait: a WR8 write with the buffer full, or an RR8 read with it empty,
   // pulls the pin Low at the /DS fall and is held off; the first PCLK rise
   // that sees the buffer ready services it and the pin floats at the next
-  // PCLK fall, with the Request assert. A /DS rise drops it.
+  // PCLK fall. A /DS rise drops it.
   // On receive the load's PCLK rise counts as ready: the Wait release and
   // the held RR8 read's service come at the next PCLK fall.
-  // Request: the buffer state at a PCLK rise reaches the pin at the next
-  // PCLK fall, not while /DS is Low; on receive the state after the rise. The WR8 write or RR8 read releases it
-  // at /DS, and its service rise takes no state from before it. After an
-  // RR8 read, Request on Receive asserts again no sooner than the fall
-  // after the fifth PCLK rise counted from the /DS rise's PCLK cycle.
+  // Request: the buffer state after a PCLK rise reaches the pin at the
+  // next PCLK fall, not while /DS is Low. The WR8 write or RR8 read
+  // releases it at /DS; a WR8 write holds it released until a fall sees
+  // the buffer full. After an RR8 read, Request on Receive asserts again
+  // no sooner than the fall after the fifth PCLK rise counted from the /DS
+  // rise's PCLK cycle.
   logic       acc_8, acc_a, sel;
-  logic [1:0] acc_ch, rdy, rdy_q, wait_wr_c, wait_rd_c, wait_wr_cq, wait_rd_cq;
-  logic [1:0] wait_q, wait_svc, req_cond_q, req_q;
+  logic [1:0] acc_ch, wait_wr_c, wait_rd_c, wait_wr_cq, wait_rd_cq;
+  logic [1:0] wait_q, wait_svc, tx_ds_hold, req_q;
   assign acc_8 = ~as_cs_n & as_intack_n & (as_ad[4:1] == 4'd8);
   assign acc_a = shift_right ? as_ad[0] : as_ad[5];
   assign sel   = ~ds_q & ~as_cs_n & as_intack_n;
   always_comb begin
     for (int c = 0; c < 2; c++) begin
       acc_ch[c]    = acc_8 & (acc_a == (c == 0)) & ds_cs1_now & (ds_rw_now == ch_wreq_mode[c][0]);
-      rdy[c]       = ch_wreq_mode[c][0] ? ch_rx_any[c] : ch_tbe[c];
       wait_wr_c[c] = acc_8 & (acc_a == (c == 0)) & (ch_wreq_mode[c] == 3'b100) & ~ch_tbe[c];
       wait_rd_c[c] = acc_8 & (acc_a == (c == 0)) & (ch_wreq_mode[c] == 3'b101) & ~ch_rx_any[c];
     end
@@ -390,9 +439,6 @@ module z8030_scc (
     wait_rd_cq <= wait_rd_c;
   end
 
-  // Justification: buffer ready as seen at the last PCLK rise.
-  always_ff @(posedge clk) if (pclk_rise) rdy_q <= rdy;
-
   always_ff @(posedge clk) begin
     for (int c = 0; c < 2; c++) begin
       if (ch_reset[c] || ds_rise)
@@ -400,7 +446,7 @@ module z8030_scc (
       else if (ds_strobe && ds_cs1_now && (ds_rw_now ? wait_rd_cq[c] & ~ch_rx_any[c] : wait_wr_cq[c]))
         wait_q[c] <= 1'b1;
       else if (pclk_fall && (ch_wreq_mode[c][2:1] != 2'b10 || wait_svc[c] ||
-                             (ch_wreq_mode[c][0] ? ch_rx_any[c] : rdy_q[c])))
+                             ch_wreq_mode[c][0] & ch_rx_any[c]))
         wait_q[c] <= 1'b0;
       // A held access serviced at a rise releases the pin at the next fall
       // whatever the buffer state by then.
@@ -410,31 +456,37 @@ module z8030_scc (
 
   always_ff @(posedge clk) begin
     for (int c = 0; c < 2; c++) begin
-      if (ds_strobe && acc_ch[c])
-        req_cond_q[c] <= 1'b0;
-      else if (pclk_rise)
-        req_cond_q[c] <= (ch_wreq_mode[c][0] ? ch_req_rx[c] : ch_req_tx[c]) & ~svc[c];
+      if (ch_reset[c])
+        tx_ds_hold[c] <= 1'b0;
+      else if (ds_strobe && acc_ch[c])
+        tx_ds_hold[c] <= 1'b1;
+      else if (pclk_fall && (~ch_tbe[c] || ch_wreq_mode[c][0]))
+        tx_ds_hold[c] <= 1'b0;
     end
   end
 
   // PCLK rises from the PCLK cycle (fall to fall) holding the RR8 read's
   // /DS rise, that cycle's rise first; 7 while the read's /DS is Low.
-  logic       pclk_hi;
   logic [2:0] rd8_rises [2];
   always_ff @(posedge clk) begin
-    if (pclk_rise)      pclk_hi <= 1'b1;
-    else if (pclk_fall) pclk_hi <= 1'b0;
     for (int c = 0; c < 2; c++) begin
       if (ch_reset[c])
         rd8_rises[c] <= 3'd5;
       else if (ds_strobe && acc_ch[c] && ch_wreq_mode[c][0])
         rd8_rises[c] <= 3'd7;
       else if (ds_rise && rd8_rises[c] == 3'd7)
-        rd8_rises[c] <= {2'b00, pclk_rise | pclk_hi & ~pclk_fall};
+        rd8_rises[c] <= {2'b00, pclk_high};
       else if (pclk_rise && rd8_rises[c] < 3'd5)
         rd8_rises[c] <= rd8_rises[c] + 3'd1;
     end
   end
+
+  // The pin takes a landed WR1 D7 at the next PCLK fall.
+  logic [1:0] pin_en;
+  always_ff @(posedge clk)
+    for (int c = 0; c < 2; c++)
+      if (ch_reset[c])    pin_en[c] <= 1'b0;
+      else if (pclk_fall) pin_en[c] <= ch_wreq_mode[c][2];
 
   always_ff @(posedge clk) begin
     for (int c = 0; c < 2; c++) begin
@@ -442,7 +494,7 @@ module z8030_scc (
         req_q[c] <= 1'b0;
       else if (pclk_fall && !sel)
         req_q[c] <= (ch_wreq_mode[c][2:1] == 2'b11) &
-                    (ch_wreq_mode[c][0] ? ch_req_rx[c] & rd8_rises[c] == 3'd5 : req_cond_q[c]);
+                    (ch_wreq_mode[c][0] ? ch_req_rx[c] & rd8_rises[c] == 3'd5 : ch_req_tx[c] & ~tx_ds_hold[c]);
     end
   end
 
@@ -509,7 +561,7 @@ module z8030_scc (
   // An /AS rise with INTACK Low starts an acknowledge cycle, which lasts
   // to the next /AS rise.
   assign ack_cyc_now = as_rise ? ~as_intack_n : ack_cyc;
-  always_ff @(posedge clk) ack_cyc <= ack_cyc_now & ~pin_reset & ~wr9_hw;
+  always_ff @(posedge clk) ack_cyc <= ack_cyc_now & ~pin_reset & ~wr9_hw & ~|rst_hw_hold;
   // An acknowledge needs IEI High at the /DS fall; it takes the highest
   // IP bit with no IUS at or above it.
   assign ack       = pclk_rise & ds_fall_p & ~as_intack_now & ds_iei_now & int_pending;
@@ -549,8 +601,8 @@ module z8030_scc (
     sync_out   = ch_sync_drive & ~ch_sync_low;
     sync_drive = ch_sync_drive;
     for (int c = 0; c < 2; c++) begin
-      wreq_drive[c] = ch_wreq_mode[c][1] | (ch_wreq_mode[c][2] & wait_q[c]);
-      wreq_out[c]   = ch_wreq_mode[c][1] & ~(ch_wreq_mode[c][2] & req_q[c]);
+      wreq_drive[c] = ch_wreq_mode[c][1] | (pin_en[c] & wait_q[c]);
+      wreq_out[c]   = ch_wreq_mode[c][1] & ~(pin_en[c] & req_q[c]);
     end
   end
 

@@ -15,15 +15,17 @@
 //   2. WR0 command
 //   3. DCD/CTS/SYNC transitions + ext/status latch
 //   4. BRG down counter + WR11 mux
-//   5. TX FSM (idle..pending)
+//   5. TX FSM, the write delay to the transmitter and the buffer status delay
 //   6. RX FSM + 3-deep FIFO + latches
-//   7. TBR->TSR handoff on PCLK
 
 `default_nettype none
 
 module z8030_scc_channel (
   input  logic        clk,
   input  logic        pclk_rise,     // PCLK rises on this master clock (one-clock pulse)
+  input  logic        ds_rise,       // /DS rises on this master clock
+  input  logic        ds_up,         // /DS has risen since the access's /DS fall
+  input  logic        ds_fall,       // the access's /DS fall is on this master clock
 
   // serial / modem pins
   input  logic        rxd,
@@ -54,22 +56,32 @@ module z8030_scc_channel (
   output logic        sync_drive_o,  // /SYNC is an output (monosync, bisync, SDLC)
   output logic        sync_low_o,    // ... and is Low: a sync match or flag
   output logic [2:0]  wreq_mode,     // WR1 D7:D5, the /W//REQ function
-  output logic        req_tx,        // transmit request: buffer empty, not ending a CRC
+  output logic        req_tx,        // transmit request: buffer empty as /W//REQ sees it, not ending a CRC
   output logic        req_rx,        // receive request: a character at the exit, not locked
-  output logic        tbe,           // the transmit buffer is empty
-  output logic        rx_any         // RR0 D0
+  output logic        tbe,           // the transmit buffer is empty as /W//REQ sees it
+  output logic        rx_any,        // RR0 D0
+  // the queued write landing at this PCLK rise, for WR2, WR9 and WR0's
+  // chip-level commands
+  output logic        land_en,
+  output logic [3:0]  land_reg,
+  output logic [7:0]  land_dat
 );
   /*verilator inline_module*/
 
   localparam logic [15:0] WR_HELD = 16'b1111_1100_1111_1010;
+  // Write queue depth: with one service per PCLK rise and each write
+  // landing by the fifth rise after its /DS edge, no more than five are
+  // on their way; within the recovery time only one.
+  localparam int WQ = 5;
 
-  typedef enum logic [2:0] {TX_IDLE, TX_START, TX_DATA, TX_PARITY, TX_STOP, TX_PENDING} tx_state_e;
+  typedef enum logic [2:0] {TX_IDLE, TX_START, TX_DATA, TX_PARITY, TX_STOP} tx_state_e;
   typedef enum logic [2:0] {RX_IDLE, RX_START, RX_DATA, RX_PARITY, RX_STOP} rx_state_e;
 
   // ---- register inventory -------------------------------------------------
   logic [7:0]  wr [16];              // WR1, WR3-WR7, WR10-WR15; WR0 is commands, WR2 and WR9 are the chip's, WR8 is tx_buf
   logic [7:0]  tx_buf;               // TBR
-  logic        tx_buf_empty;         // RR0 D2
+  logic        tx_buf_v;             // TBR holds a character
+  logic        tx_buf_empty;         // RR0 D2: the buffer state as the status shows it
   logic        tx_all_sent;          // RR1 D0
   logic [7:0]  rx_fifo_data [3];
   logic [3:0]  rx_fifo_err  [3];     // RR1 D7:D4: end of frame, CRC/framing, overrun, parity
@@ -105,7 +117,20 @@ module z8030_scc_channel (
   logic [1:0]  tx_stop_bit;
   logic        tx_ip;
   logic        crc_end;              // the flag or sync after a CRC loaded this PCLK
-  logic [1:0]  tbe_hold;             // RR0 D2 held 0: loads left of a CRC (1) or abort and flag (2)
+  logic [1:0]  tbe_hold;             // loads left of a CRC (1) or abort and flag (2)
+  logic        tbe_vis;              // RR0 D2 held 0 from the CRC or abort to the flag after it
+  logic        pin_full;             // the buffer as /W//REQ sees it
+  logic        pin_crc;              // /W//REQ Request pulse after a CRC
+  logic        dtr_full;             // the buffer as /DTR//REQ sees it
+  // PCLK rises until a status change shows (0 none): the buffer empty, the
+  // CRC hold, its end; the /W//REQ empty state, its CRC pulse.
+  logic [2:0]  ev_emp, ev_hold, ev_ipc, ev_pin, ev_pcrc;
+  // Writes on their way to the registers, oldest in entry 0: armed at
+  // the /DS rise, then PCLK rises to go.
+  logic        wq_v [WQ], wq_arm [WQ];
+  logic [2:0]  wq_cnt [WQ];
+  logic [3:0]  wq_reg [WQ];
+  logic [7:0]  wq_dat [WQ];
   logic        rx_int_next_char;
   logic        rx_int_forced;
   logic        rx_lock;              // a special character read holds the FIFO exit
@@ -202,7 +227,7 @@ module z8030_scc_channel (
 
   always_comb begin
     case (rd_reg)
-      4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty & (tbe_hold == 2'd0),
+      4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty & ~tbe_vis,
                           zc_rr0, rx_avail};
       4'd1:    rd_data = {rx_vis_err, sdlc ? rx_res_vis : 3'b011, tx_all_sent | sync_mode};
       4'd8:    rd_data = rx_avail ? rx_fifo_data[0] : 8'h00;
@@ -235,7 +260,16 @@ module z8030_scc_channel (
   // rise -- one step of the ext/status sampler, BRG, clock mux and
   // transmitter, all seeing what the bus just did.
   logic [7:0]  n_wr [16];
-  logic [7:0]  n_tx_buf, n_tx_shift;
+  logic [7:0]  n_tx_buf, n_tx_shift, tx_ld;
+  logic        n_tx_buf_v, n_tbe_vis, n_pin_full, n_pin_crc, n_dtr_full;
+  logic [2:0]  n_ev_emp, n_ev_hold, n_ev_ipc, n_ev_pin, n_ev_pcrc, tdly;
+  logic        n_wq_v [WQ], n_wq_arm [WQ];
+  logic [2:0]  n_wq_cnt [WQ];
+  logic [3:0]  n_wq_reg [WQ];
+  logic [7:0]  n_wq_dat [WQ];
+  logic        wq_put, wq8, land8, tx_ready, tx_take, tx_hold_go, tx_ipc_go;
+  logic        tsync;
+  logic [6:0]  cm_half;
   logic        n_tx_buf_empty, n_tx_all_sent, n_tx_underrun_eom, n_tx_ip, n_txd, n_crc_end;
   logic [1:0]  n_tbe_hold;
   tx_state_e   n_tx_state;
@@ -299,6 +333,17 @@ module z8030_scc_channel (
   assign tx_out = ((sdlc && wr[10][1] && !lp_on) ? rxd :
                    (wr[10][6:5] != 2'd0 && (wr[4][3:2] == 2'b00 || wr[4][7:6] == 2'b00)) ? tx_line : txd_q)
                   & ~tx_break;
+
+  // The oldest queued write lands at this PCLK rise.
+  logic       w_en;
+  logic [3:0] w_reg;
+  logic [7:0] w_dat;
+  assign land_en  = pclk_rise && wq_v[0] && wq_arm[0] && wq_cnt[0] == 3'd1;
+  assign land_reg = wq_reg[0];
+  assign land_dat = wq_dat[0];
+  assign w_en  = land_en && !reset_ch;
+  assign w_reg = wq_reg[0];
+  assign w_dat = wq_dat[0];
   // WR14 D4 Local Loopback feeds that line to the receiver, TxD still
   // carrying it. D3 Auto Echo drives TxD from RxD and wins when both are
   // set. The DPLL always listens to the RxD pin.
@@ -306,7 +351,7 @@ module z8030_scc_channel (
 
   logic        brg_edge, brg_lvl, tx_edge, tx_en, tx_par, tx_two_stop, tx_half_stop;
   logic        x1;
-  logic [6:0]  cm_end, cm_half;       // sub count bits that mark a full or half bit
+  logic [6:0]  cm_end;               // sub count bits that mark a full bit
   logic [3:0]  tx_bits, tx_sh_bits;  // bits of the TBR's and of the TSR's character
   logic [7:0]  tx_mask, tx_sh_mask;
   logic        tx_pbit;              // parity of the buffered character (sync modes)
@@ -405,10 +450,11 @@ module z8030_scc_channel (
   end
 
   // A character boundary ends one step of the TBE hold; the last step,
-  // the end of the 16 bits, sets Tx IP, the transmitter enabled or not.
+  // the end of the 16 bits, ends the hold and sets Tx IP, the transmitter
+  // enabled or not.
 `define SCC_TBE_STEP begin \
     if (n_tbe_hold != 2'd0) begin \
-      n_tx_ip = n_tx_ip | (n_tbe_hold == 2'd1); \
+      tx_ipc_go = tx_ipc_go | (n_tbe_hold == 2'd1); \
       n_tbe_hold = n_tbe_hold - 2'd1; \
     end \
   end
@@ -445,6 +491,45 @@ module z8030_scc_channel (
     sd_mode = 1'b0;
     for (int i = 0; i < 16; i++) n_wr[i] = wr[i];
     n_tx_buf = tx_buf; n_tx_shift = tx_shift;
+    n_tx_buf_v = tx_buf_v; n_tbe_vis = tbe_vis;
+    n_pin_full = pin_full; n_pin_crc = pin_crc; n_dtr_full = dtr_full;
+    n_ev_emp = ev_emp; n_ev_hold = ev_hold; n_ev_ipc = ev_ipc; n_ev_pin = ev_pin; n_ev_pcrc = ev_pcrc;
+    tx_ld = 8'h00; tdly = 3'd4;
+    wq_put = 1'b0; wq8 = 1'b0; land8 = 1'b0; tx_ready = 1'b0;
+    tx_take = 1'b0; tx_hold_go = 1'b0; tx_ipc_go = 1'b0;
+    tsync = 1'b0; cm_half = 7'h7F;
+
+    // A WR8 write lands at the fifth PCLK rise after its /DS rise, any
+    // other at the fourth after its /DS fall; oldest first, a later one
+    // due sooner waiting for it. The queue moves up as the oldest lands.
+    // A serviced write joins at the end: WR8 armed at its /DS rise, or
+    // counted from it if the rise came before the service; any other
+    // counted from its /DS fall, whose PCLK rise is the service.
+    for (int i = 0; i < WQ; i++) begin
+      n_wq_v[i] = wq_v[i]; n_wq_arm[i] = wq_arm[i];
+      n_wq_cnt[i] = wq_cnt[i]; n_wq_reg[i] = wq_reg[i]; n_wq_dat[i] = wq_dat[i];
+      if (pclk_rise && wq_arm[i] && wq_cnt[i] != 3'd1) n_wq_cnt[i] = wq_cnt[i] - 3'd1;
+      if (wq_v[i] && wq_reg[i] == 4'd8) wq8 = 1'b1;
+    end
+    if (w_en) begin
+      for (int i = 0; i < WQ - 1; i++) begin
+        n_wq_v[i] = n_wq_v[i + 1]; n_wq_arm[i] = n_wq_arm[i + 1];
+        n_wq_cnt[i] = n_wq_cnt[i + 1]; n_wq_reg[i] = n_wq_reg[i + 1]; n_wq_dat[i] = n_wq_dat[i + 1];
+      end
+      n_wq_v[WQ - 1] = 1'b0; n_wq_arm[WQ - 1] = 1'b0;
+    end
+    if (wr_en)
+      for (int i = 0; i < WQ; i++)
+        if (!wq_put && !n_wq_v[i]) begin
+          wq_put = 1'b1;
+          n_wq_v[i] = 1'b1; n_wq_reg[i] = wr_reg; n_wq_dat[i] = wr_data;
+          if (wr_reg == 4'd8) begin n_wq_arm[i] = ds_up;  n_wq_cnt[i] = 3'd4; end
+          else                begin n_wq_arm[i] = 1'b1;   n_wq_cnt[i] = ds_fall ? 3'd4 : 3'd3; end
+        end
+    for (int i = 0; i < WQ; i++)
+      if (ds_rise && n_wq_v[i] && !n_wq_arm[i]) begin n_wq_arm[i] = 1'b1; n_wq_cnt[i] = 3'd5; end
+    // The WR8 write's access shows /W//REQ the buffer full.
+    if (wr_en && wr_reg == 4'd8) begin n_pin_full = 1'b1; n_ev_pin = 3'd0; end
     n_tx_buf_empty = tx_buf_empty; n_tx_all_sent = tx_all_sent;
     n_tx_underrun_eom = tx_underrun_eom; n_tx_ip = tx_ip; n_txd = txd_q; n_crc_end = crc_end;
     n_tbe_hold = tbe_hold;
@@ -482,9 +567,9 @@ module z8030_scc_channel (
     rx_fill = 8'h00; rx_data = 8'h00; rx_push = 1'b0;
     tx_two_stop = 1'b0; tx_half_stop = 1'b0;
     brg_edge = 1'b0; brg_lvl = 1'b0; tx_edge = 1'b0; tx_en = 1'b0; tx_par = 1'b0;
-    x1 = 1'b1; cm_end = 7'h7F; cm_half = 7'h7F;
+    x1 = 1'b1; cm_end = 7'h7F;
     tx_bits = 4'd8; tx_mask = 8'hFF; tx_sh_bits = 4'd8; tx_sh_mask = 8'hFF; auto_en = 1'b0; dcd_off = 1'b0;
-    cmd = wr_data[5:3];
+    cmd = w_dat[5:3];
 
     if (reset_ch) begin
       n_wr[1]  = wr[1] & 8'h24;
@@ -503,14 +588,20 @@ module z8030_scc_channel (
       n_rts_hold = 1'b0;
       n_tx_buf = 8'h00; n_tx_buf_empty = 1'b1; n_tx_all_sent = 1'b1; n_tx_ip = 1'b0; n_crc_end = 1'b0;
       n_tbe_hold = 2'd0;
+      n_tx_buf_v = 1'b0; n_tbe_vis = 1'b0;
+      n_pin_full = 1'b0; n_pin_crc = 1'b0; n_dtr_full = 1'b0;
+      n_ev_emp = 3'd0; n_ev_hold = 3'd0; n_ev_ipc = 3'd0; n_ev_pin = 3'd0; n_ev_pcrc = 3'd0;
+      for (int i = 0; i < WQ; i++) begin n_wq_v[i] = 1'b0; n_wq_arm[i] = 1'b0; end
       n_tx_underrun_eom = 1'b1;
       n_ext_ip = 1'b0; n_ext_latch_closed = 1'b0;
-      // A channel reset leaves the BRG running; a hardware reset stops it
-      // and leaves the time constant to load on its first count.
+      // A channel reset leaves the BRG running, and WR11 with it the
+      // /TRxC output; a hardware reset stops the BRG and leaves the time
+      // constant to load on its first count.
       if (reset_hw) begin
         n_baud_counter = '0; n_brg_out = 1'b1; n_brg_reload = 1'b1; n_brg_sync = 1'b0; n_brg_zc = 1'b1;
+        n_trxc_out_lvl = 1'b0;
       end
-      n_trxc_out_lvl = 1'b0; n_tx_break = 1'b0;
+      n_tx_break = 1'b0;
       n_txd = 1'b1; n_tx_state = TX_IDLE; n_tx_shift = 8'h00; n_tx_bit_count = 4'd0;
       n_tx_sub_count = 7'd0; n_tx_stop_bit = 2'd0;
       // The modem latches and synchronisers restart at the live pin level.
@@ -541,27 +632,27 @@ module z8030_scc_channel (
       n_sync_pin = sync_in;
     end
 
-    if (wr_en) begin
-      if (WR_HELD[wr_reg]) n_wr[wr_reg] = wr_data;
+    if (w_en) begin
+      if (WR_HELD[w_reg]) n_wr[w_reg] = w_dat;
       // DPLL commands. Reset Missing Clock disables it as Disable does.
-      if (wr_reg == 4'd14) begin
-        case (wr_data[7:5])
+      if (w_reg == 4'd14) begin
+        case (w_dat[7:5])
           3'd1, 3'd2, 3'd3: begin
-            n_dp_on = wr_data[7:5] == 3'd1; n_dp_search = 1'b1; n_dp_cnt = 5'd16;
+            n_dp_on = w_dat[7:5] == 3'd1; n_dp_search = 1'b1; n_dp_cnt = 5'd16;
             n_dp_adj = 2'd0; n_dp_seen = 1'b0; n_dp_next = 2'd0;
             n_dp_miss_n = 2'd0; n_dp_miss1 = 1'b0; n_dp_miss2 = 1'b0;
           end
-          3'd4, 3'd5: n_dp_brg = !wr_data[5];
-          3'd6, 3'd7: n_dp_fm  = !wr_data[5];
+          3'd4, 3'd5: n_dp_brg = !w_dat[5];
+          3'd6, 3'd7: n_dp_fm  = !w_dat[5];
           default: ;
         endcase
       end
-      case (wr_reg)
+      case (w_reg)
         4'd0: begin
           // A disabled transmitter keeps the latch set.
-          if (wr_data[7:6] == 2'b11 && n_wr[5][3]) n_tx_underrun_eom = 1'b0;
-          if (wr_data[7:6] == 2'b01) n_sd_rx_crc = {16{n_wr[10][7]}};
-          if (wr_data[7:6] == 2'b10) n_sd_tx_crc = {16{n_wr[10][7]}};
+          if (w_dat[7:6] == 2'b11 && n_wr[5][3]) n_tx_underrun_eom = 1'b0;
+          if (w_dat[7:6] == 2'b01) n_sd_rx_crc = {16{n_wr[10][7]}};
+          if (w_dat[7:6] == 2'b10) n_sd_tx_crc = {16{n_wr[10][7]}};
           case (cmd)
             // Reset Ext/Status: the latch takes the live levels and opens,
             // or stays closed over them if a source moved meanwhile.
@@ -576,7 +667,10 @@ module z8030_scc_channel (
               if (sdlc) begin
                 n_sd_tx_sr = 16'h00FF; n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0; n_sd_tx_ones = 3'd0;
               end
-              n_tx_buf_empty = 1'b1; n_tbe_hold = 2'd0;
+              // The buffer empties at once.
+              n_tx_buf_empty = 1'b1; n_tbe_hold = 2'd0; n_tbe_vis = 1'b0;
+              n_tx_buf_v = 1'b0; n_pin_full = 1'b0; n_dtr_full = 1'b0;
+              n_ev_emp = 3'd0; n_ev_hold = 3'd0; n_ev_pin = 3'd0;
               if (!n_tx_underrun_eom) begin
                 n_tx_underrun_eom = 1'b1;
                 if (n_wr[15][6]) `SCC_EXT_RAISE
@@ -596,7 +690,7 @@ module z8030_scc_channel (
             default: ;
           endcase
         end
-        4'd3: if (wr_data[4] && sync_mode) begin   // Enter Hunt
+        4'd3: if (w_dat[4] && sync_mode) begin   // Enter Hunt
           if (!n_sd_hunt) begin
             n_sd_hunt = 1'b1;
             if (n_wr[15][4] && !ext_sync) `SCC_EXT_RAISE
@@ -604,27 +698,27 @@ module z8030_scc_channel (
           n_sd_in_frame = 1'b0;
         end
         // First Char or Special mode re-arms the one-shot.
-        4'd1: if (wr_data[4:3] == 2'b01) begin
+        4'd1: if (w_dat[4:3] == 2'b01) begin
           n_rx_int_next_char = 1'b1;
           n_rx_int_forced    = 1'b0;
         end
         // Dropping RTS under Auto Enables holds the pin until the
         // transmitter has drained.
         4'd5: begin
-          if (wr[5][1] && !wr_data[1] && wr[3][5] && !sync_mode &&
-              !(tx_all_sent && tx_buf_empty))
+          if (wr[5][1] && !w_dat[1] && wr[3][5] && !sync_mode &&
+              !(tx_all_sent && !tx_buf_v))
             n_rts_hold = 1'b1;
-          if (wr_data[1]) n_rts_hold = 1'b0;
+          if (w_dat[1]) n_rts_hold = 1'b0;
           // Disabling the transmitter sets Tx Underrun/EOM.
-          if (!wr_data[3] && !n_tx_underrun_eom) begin
+          if (!w_dat[3] && !n_tx_underrun_eom) begin
             n_tx_underrun_eom = 1'b1;
             if (n_wr[15][6]) `SCC_EXT_RAISE
           end
         end
+        // The character reaches the buffer: RR0 D2, the Tx IP and
+        // /DTR//REQ follow at this rise.
         4'd8: begin
-          n_tx_ip        = 1'b0;
-          n_tx_buf       = wr_data;
-          n_tx_buf_empty = 1'b0;
+          n_tx_buf = w_dat; n_tx_buf_v = 1'b1; land8 = 1'b1;
         end
         default: ;
       endcase
@@ -660,7 +754,32 @@ module z8030_scc_channel (
     if (sync_edge || dc_edge) `SCC_EXT_RAISE
 
     if (pclk_rise) begin
-      n_crc_end = 1'b0;
+      n_crc_end = 1'b0; n_pin_crc = 1'b0;
+      // Buffer status changes due at this rise; a WR8 write landing fills
+      // the buffer over an empty state still on its way.
+      if (n_ev_emp == 3'd1) begin
+        n_tx_buf_empty = 1'b1; n_tbe_vis = 1'b0; n_dtr_full = 1'b0;
+        if (n_wr[1][1]) n_tx_ip = 1'b1;
+      end
+      if (n_ev_hold == 3'd1) begin n_tbe_vis = 1'b1; n_tx_ip = 1'b0; end
+      if (n_ev_ipc == 3'd1) begin
+        n_tbe_vis = 1'b0; n_crc_end = 1'b1;
+        if (n_wr[1][1]) n_tx_ip = 1'b1;
+      end
+      // A WR8 write on its way keeps /W//REQ seeing the buffer full.
+      if (n_ev_pin == 3'd1 && !wq8) n_pin_full = 1'b0;
+      if (n_ev_pcrc == 3'd1) n_pin_crc = 1'b1;
+      if (n_ev_emp != 3'd0)  n_ev_emp = n_ev_emp - 3'd1;
+      if (n_ev_hold != 3'd0) n_ev_hold = n_ev_hold - 3'd1;
+      if (n_ev_ipc != 3'd0)  n_ev_ipc = n_ev_ipc - 3'd1;
+      if (n_ev_pin != 3'd0)  n_ev_pin = n_ev_pin - 3'd1;
+      if (n_ev_pcrc != 3'd0) n_ev_pcrc = n_ev_pcrc - 3'd1;
+      if (land8) begin
+        n_tx_buf_empty = 1'b0; n_tx_ip = 1'b0; n_dtr_full = 1'b1; n_ev_emp = 3'd0;
+        if (n_wr[4][3:2] != 2'b00) n_tx_all_sent = 1'b0;
+      end
+      tx_ready = n_tx_buf_v;
+      tx_ld    = n_tx_buf;
       ext_mid = n_ext_latch_closed; dcd_mid = n_dcd_latch; cts_mid = n_cts_latch;
 
       // BRG: a down counter; at zero the output toggles and the next
@@ -764,9 +883,9 @@ module z8030_scc_channel (
       // Auto Enables: /CTS gates the start of each character, /DCD the
       // receiver. Local Loopback ignores both, Auto Echo ignores /CTS.
       auto_en = n_wr[3][5];
-      tx_en   = n_wr[5][3] && !(auto_en && !cts_now && n_wr[14][4:3] == 2'b00);
+      tx_en   = n_wr[5][3] && !(n_wr[3][5] && !cts_now && n_wr[14][4:3] == 2'b00);
       dcd_off = auto_en && !dcd_now && !n_wr[14][4];
-      x1 = n_wr[4][7:6] == 2'd0;
+      x1  = n_wr[4][7:6] == 2'd0;
       // cm_half is unused in x1: tx_half_stop needs !x1.
       case (n_wr[4][7:6])
         2'd0:    begin cm_end = 7'h7F; cm_half = 7'h7F; rx_mid = 7'd1;  end
@@ -777,14 +896,14 @@ module z8030_scc_channel (
       // Five or less takes its count from the character: the buffer's
       // as it loads, or the shift register's in async.
       case (n_wr[5][6:5])
-        2'd0:    begin tx_bits = {1'b0, five_len(n_tx_buf[7:4])}; tx_sh_bits = {1'b0, five_len(tx_shift[7:4])}; end
+        2'd0:    begin tx_bits = {1'b0, five_len(tx_ld[7:4])}; tx_sh_bits = {1'b0, five_len(tx_shift[7:4])}; end
         2'd1:    begin tx_bits = 4'd7; tx_sh_bits = 4'd7; end
         2'd2:    begin tx_bits = 4'd6; tx_sh_bits = 4'd6; end
         default: begin tx_bits = 4'd8; tx_sh_bits = 4'd8; end
       endcase
       tx_mask    = 8'hFF >> (4'd8 - tx_bits);
       tx_sh_mask = 8'hFF >> (4'd8 - tx_sh_bits);
-      tx_pbit = ^(n_tx_buf & tx_mask) ^ ~n_wr[4][1];
+      tx_pbit = ^(tx_ld & tx_mask) ^ ~n_wr[4][1];
 
       // 1.5 stop bits end on a half bit; x1 has no half bit and sends 1.
       tx_two_stop  = n_wr[4][3:2] == 2'b11 || (n_wr[4][3:2] == 2'b10 && !x1);
@@ -793,7 +912,9 @@ module z8030_scc_channel (
       sd_mode = is_sdlc(n_wr[4][5:2]);
       bs_mode = is_bsync(n_wr[4][5:2]);
       bs_ext  = is_ext_sync(n_wr[4][5:2]);
-      if (!sd_mode && !bs_mode) n_tbe_hold = 2'd0;
+      tsync   = n_wr[4][3:2] == 2'b00;
+      // Leaving sync ends a CRC or abort hold.
+      if (!tsync) begin n_tbe_hold = 2'd0; n_tbe_vis = 1'b0; n_ev_hold = 3'd0; end
 
       // Loop Mode: TxD repeats RxD while the transmitter parks a flag at
       // the end of the zero inserter. Taking the loop sends one 0 (the
@@ -815,8 +936,8 @@ module z8030_scc_channel (
       // The CRC's bit times while Tx Enable is clear, or once a write has
       // filled the buffer, carry the flag or the sync pattern, repeated
       // over 16 bits. Written data loads at the next CRC byte boundary.
-      crc_mid = n_sd_tx_kind == 2'd2 && n_sd_tx_n == 5'd8 && !tx_buf_empty && tx_en;
-      if (sd_mode)                    sd_fill = {n_wr[7], n_wr[7]};
+      crc_mid = n_sd_tx_kind == 2'd2 && n_sd_tx_n == 5'd8 && n_tx_buf_v && tx_en;
+      if (sd_mode)                        sd_fill = {n_wr[7], n_wr[7]};
       else if (n_wr[4][5:4] == 2'b01) sd_fill = {n_wr[7], n_wr[6]};
       else if (n_wr[10][0])           sd_fill = {n_wr[6][3:0], n_wr[6][5:0], n_wr[6][5:0]};
       else                            sd_fill = {n_wr[6], n_wr[6]};
@@ -837,13 +958,13 @@ module z8030_scc_channel (
           `SCC_TBE_STEP
           if (lp_loop && (!tx_en || n_sd_tx_kind == 2'd0 && !n_wr[10][4])) n_lp_drain = 3'd5;
           else if (!tx_en) ;
-          else if (!n_tx_buf_empty) begin
-            n_sd_tx_sr = {8'h00, n_tx_buf}; n_sd_tx_n = {1'b0, tx_bits}; n_sd_tx_kind = 2'd1;
+          else if (tx_ready) begin
+            n_sd_tx_sr = {8'h00, tx_ld}; n_sd_tx_n = {1'b0, tx_bits}; n_sd_tx_kind = 2'd1;
             // Parity follows the data through the zero inserter and the CRC.
             if (n_wr[4][0]) begin
               n_sd_tx_sr[tx_bits] = tx_pbit; n_sd_tx_n = n_sd_tx_n + 5'd1;
             end
-            n_tx_buf_empty = 1'b1; n_tx_ip = 1'b1; n_tbe_hold = 2'd0;
+            tx_take = 1'b1; n_tbe_hold = 2'd0;
           end else if (!n_tx_underrun_eom) begin
             // No CRC without Tx CRC Enable at the underrun (WR5 D0).
             // Loop mode ignores WR10 D3:D2. TBE reads 0, and Tx IP clears,
@@ -851,15 +972,14 @@ module z8030_scc_channel (
             if (n_wr[10][2] && !lp_loop || !n_wr[5][0]) begin
               n_sd_tx_sr = {8'h00, (n_wr[10][3:2] != 2'd0 && !lp_loop) ? 8'hFF : n_wr[7]};
               n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0;
-              if (n_wr[10][2] && !lp_loop) begin n_tbe_hold = 2'd2; n_tx_ip = 1'b0; end
+              if (n_wr[10][2] && !lp_loop) begin n_tbe_hold = 2'd2; tx_hold_go = 1'b1; end
             end else begin
               n_sd_tx_sr = ~n_sd_tx_crc; n_sd_tx_n = 5'd16; n_sd_tx_kind = 2'd2; n_tbe_hold = 2'd1;
-              n_tx_ip = 1'b0;
+              tx_hold_go = 1'b1;
             end
             n_tx_underrun_eom = 1'b1;
             if (n_wr[15][6]) `SCC_EXT_RAISE
           end else begin
-            n_crc_end = n_sd_tx_kind == 2'd2;
             n_sd_tx_sr = {8'h00, n_wr[10][3] && !lp_loop ? 8'hFF : n_wr[7]}; n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0;
           end
         end
@@ -867,7 +987,7 @@ module z8030_scc_channel (
           if (n_sd_tx_ones == 3'd5) begin
             sd_out = 1'b0; n_sd_tx_ones = 3'd0;
           end else begin
-            sd_cut = n_sd_tx_kind == 2'd2 && (!n_wr[5][3] || !tx_buf_empty);
+            sd_cut = n_sd_tx_kind == 2'd2 && (!n_wr[5][3] || n_tx_buf_v);
             sd_slot = 4'(5'd16 - n_sd_tx_n);
             sd_out = sd_cut ? sd_fill[sd_slot] : n_sd_tx_sr[0];
             n_sd_tx_sr = {1'b0, n_sd_tx_sr[15:1]};
@@ -890,21 +1010,20 @@ module z8030_scc_channel (
         else if (n_sd_tx_n == 5'd0 || crc_mid) begin
           `SCC_TBE_STEP
           if (!tx_en) ;
-          else if (!n_tx_buf_empty) begin
-            n_sd_tx_sr = {8'h00, n_tx_buf & tx_mask}; n_sd_tx_n = {1'b0, tx_bits}; n_sd_tx_kind = 2'd1;
+          else if (tx_ready) begin
+            n_sd_tx_sr = {8'h00, tx_ld & tx_mask}; n_sd_tx_n = {1'b0, tx_bits}; n_sd_tx_kind = 2'd1;
             if (n_wr[4][0]) begin
               n_sd_tx_sr[tx_bits] = tx_pbit; n_sd_tx_n = n_sd_tx_n + 5'd1;
             end
             n_sd_tx_crc_on = n_wr[5][0];
-            n_tx_buf_empty = 1'b1; n_tx_ip = 1'b1; n_tbe_hold = 2'd0;
+            tx_take = 1'b1; n_tbe_hold = 2'd0;
           end else if (!n_tx_underrun_eom && n_wr[5][0]) begin
             n_sd_tx_sr = n_sd_tx_crc; n_sd_tx_n = 5'd16; n_sd_tx_kind = 2'd2; n_tbe_hold = 2'd1;
-            n_tx_ip = 1'b0;
+            tx_hold_go = 1'b1;
             n_tx_underrun_eom = 1'b1;
             if (n_wr[15][6]) `SCC_EXT_RAISE
           end else begin
             // Sync idle; bisync keeps its 16-bit sync with WR10 D0.
-            n_crc_end = n_sd_tx_kind == 2'd2;
             if (!n_tx_underrun_eom) begin
               n_tx_underrun_eom = 1'b1;
               if (n_wr[15][6]) `SCC_EXT_RAISE
@@ -921,7 +1040,7 @@ module z8030_scc_channel (
         end
         if (n_sd_tx_n != 5'd0) begin
           sd_slot = 4'(5'd16 - n_sd_tx_n);
-          sd_out = n_sd_tx_kind == 2'd2 && (!n_wr[5][3] || !tx_buf_empty) ? sd_fill[sd_slot] : n_sd_tx_sr[0];
+          sd_out = n_sd_tx_kind == 2'd2 && (!n_wr[5][3] || n_tx_buf_v) ? sd_fill[sd_slot] : n_sd_tx_sr[0];
           n_sd_tx_sr = {1'b0, n_sd_tx_sr[15:1]};
           n_sd_tx_n = n_sd_tx_n - 5'd1;
           tx_crc_go = n_sd_tx_kind == 2'd1 && n_sd_tx_crc_on;
@@ -930,66 +1049,56 @@ module z8030_scc_channel (
       end
       if (tx_crc_go) n_sd_tx_crc = crc_step(n_sd_tx_crc, sd_out, n_wr[5][2]);
 
-      if (tx_edge && !sd_mode && !bs_mode) begin
-        if (!tx_en && (n_tx_state == TX_IDLE || n_tx_state == TX_PENDING)) begin
-          if (n_tx_state == TX_IDLE) n_tx_all_sent = n_tx_buf_empty;
-        end else begin
-          case (n_tx_state)
-            TX_IDLE: n_tx_all_sent = n_tx_buf_empty;
-            TX_PENDING: begin
+      // Async: an idle transmitter loads the buffer at a transmit clock and
+      // starts the start bit there; the next character follows the stop bit
+      // on the same edge. Running dry leaves Tx Underrun/EOM alone.
+      if (tx_edge && !tsync) begin
+        case (n_tx_state)
+          TX_IDLE: begin
+            if (tx_ready && tx_en) begin
+              n_tx_shift = tx_ld; tx_take = 1'b1; n_tx_all_sent = 1'b0;
               n_tx_bit_count = 4'd0; n_tx_sub_count = 7'd0; n_tx_state = TX_START;
+            end else if (!n_tx_buf_v) n_tx_all_sent = 1'b1;
+          end
+          TX_START: begin
+            n_tx_sub_count = n_tx_sub_count + 7'd1;
+            if (|(n_tx_sub_count & cm_end)) begin
+              n_tx_state = TX_DATA; n_tx_sub_count = 7'd0; n_tx_bit_count = 4'd0;
             end
-            TX_START: begin
-              n_tx_sub_count = n_tx_sub_count + 7'd1;
-              if (|(n_tx_sub_count & cm_end)) begin
-                n_tx_state = TX_DATA; n_tx_sub_count = 7'd0; n_tx_bit_count = 4'd0;
+          end
+          TX_DATA: begin
+            n_tx_sub_count = n_tx_sub_count + 7'd1;
+            if (|(n_tx_sub_count & cm_end)) begin
+              n_tx_sub_count = 7'd0;
+              n_tx_bit_count = n_tx_bit_count + 4'd1;
+              if (n_tx_bit_count == tx_sh_bits) begin
+                n_tx_state = n_wr[4][0] ? TX_PARITY : TX_STOP;
+                if (!n_wr[4][0]) n_tx_stop_bit = 2'd0;
               end
             end
-            TX_DATA: begin
-              n_tx_sub_count = n_tx_sub_count + 7'd1;
-              if (|(n_tx_sub_count & cm_end)) begin
-                n_tx_sub_count = 7'd0;
-                n_tx_bit_count = n_tx_bit_count + 4'd1;
-                if (n_tx_bit_count == tx_sh_bits) begin
-                  n_tx_state = n_wr[4][0] ? TX_PARITY : TX_STOP;
-                  if (!n_wr[4][0]) n_tx_stop_bit = 2'd0;
-                end
+          end
+          TX_PARITY: begin
+            n_tx_sub_count = n_tx_sub_count + 7'd1;
+            if (|(n_tx_sub_count & cm_end)) begin
+              n_tx_sub_count = 7'd0; n_tx_state = TX_STOP; n_tx_stop_bit = 2'd0;
+            end
+          end
+          TX_STOP: begin
+            n_tx_sub_count = n_tx_sub_count + 7'd1;
+            if (|(n_tx_sub_count & (tx_half_stop ? cm_half : cm_end))) begin
+              n_tx_sub_count = 7'd0;
+              n_tx_stop_bit = n_tx_stop_bit + 2'd1;
+              if (n_tx_stop_bit >= (tx_two_stop ? 2'd2 : 2'd1)) begin
+                n_tx_state = TX_IDLE;
+                if (tx_ready && tx_en) begin
+                  n_tx_shift = tx_ld; tx_take = 1'b1; n_tx_all_sent = 1'b0;
+                  n_tx_bit_count = 4'd0; n_tx_sub_count = 7'd0; n_tx_state = TX_START;
+                end else if (!n_tx_buf_v) n_tx_all_sent = 1'b1;
               end
             end
-            TX_PARITY: begin
-              n_tx_sub_count = n_tx_sub_count + 7'd1;
-              if (|(n_tx_sub_count & cm_end)) begin
-                n_tx_sub_count = 7'd0; n_tx_state = TX_STOP; n_tx_stop_bit = 2'd0;
-              end
-            end
-            TX_STOP: begin
-              n_tx_sub_count = n_tx_sub_count + 7'd1;
-              if (|(n_tx_sub_count & (tx_half_stop ? cm_half : cm_end))) begin
-                n_tx_sub_count = 7'd0;
-                n_tx_stop_bit = n_tx_stop_bit + 2'd1;
-                if (n_tx_stop_bit >= (tx_two_stop ? 2'd2 : 2'd1)) begin
-                  if (!n_tx_buf_empty && tx_en) begin
-                    // Back to back: the next start bit begins on this edge.
-                    n_tx_shift = n_tx_buf; n_tx_buf_empty = 1'b1; n_tx_all_sent = 1'b0;
-                    n_tx_ip = 1'b1; n_tx_bit_count = 4'd0; n_tx_sub_count = 7'd0;
-                    n_tx_state = TX_START;
-                  end else if (!n_tx_buf_empty) begin
-                    n_tx_state = TX_IDLE;
-                  end else begin
-                    n_tx_state = TX_IDLE;
-                    n_tx_all_sent = 1'b1;
-                    // Ran dry: Tx Underrun/EOM sets, an ext/status source.
-                    if (!n_tx_underrun_eom) begin
-                      n_tx_underrun_eom = 1'b1;
-                      if (n_wr[15][6]) `SCC_EXT_RAISE
-                    end
-                  end
-                end
-              end
-            end
-            default: ;
-          endcase
-        end
+          end
+          default: ;
+        endcase
 
         tx_par  = ^(tx_shift & tx_sh_mask) ^ ~n_wr[4][1];
         case (n_tx_state)
@@ -1002,18 +1111,18 @@ module z8030_scc_channel (
 
       // Send Break starts and ends on the transmit clock edge that begins
       // a bit cell; the transmitter shifts on beneath it.
-      if (tx_edge && (sd_mode || bs_mode || x1 || n_tx_state == TX_IDLE ||
-                      n_tx_state == TX_PENDING || n_tx_sub_count == 7'd0))
+      if (tx_edge && (tsync || x1 || n_tx_state == TX_IDLE || n_tx_sub_count == 7'd0))
         n_tx_break = n_wr[5][4];
 
-      // The TBR moves to the TSR on PCLK, not on the transmit clock.
-      if (!sd_mode && !bs_mode && n_tx_state == TX_IDLE && !n_tx_buf_empty && tx_en) begin
-        n_tx_shift = n_tx_buf; n_tx_buf_empty = 1'b1; n_tx_all_sent = 1'b0;
-        n_tx_ip = 1'b1; n_tx_bit_count = 4'd0; n_tx_sub_count = 7'd0;
-        n_tx_state = TX_PENDING;
-      end
+      // The buffer moved to the shift register shows empty 4 PCLKs on in
+      // async, 5 in sync, one more on the BRG or DPLL; /W//REQ one PCLK
+      // later.
+      tdly = (tsync ? 3'd5 : 3'd4) + {2'b00, n_wr[11][4]};
+      if (tx_take) begin n_tx_buf_v = 1'b0; n_ev_emp = tdly; n_ev_pin = tdly + 3'd1; end
+      if (tx_hold_go) n_ev_hold = tdly;
+      if (tx_ipc_go) begin n_ev_ipc = tdly; n_ev_pcrc = tdly + 3'd1; end
 
-      if (n_rts_hold && n_tx_all_sent && n_tx_buf_empty) n_rts_hold = 1'b0;
+      if (n_rts_hold && n_tx_all_sent && !n_tx_buf_v) n_rts_hold = 1'b0;
 
       // Receive clock: RTxC, TRxC (their rises), or the BRG's fall.
       // From the DPLL the receiver samples on its output's fall.
@@ -1026,7 +1135,7 @@ module z8030_scc_channel (
 
       // Line coding in any x1 mode: NRZ, NRZI, FM1, FM0 (WR10 D6:D5). FM
       // takes its first-half sample on rx_half and decodes on rx_edge.
-      enc = n_wr[10][6:5];
+      enc  = n_wr[10][6:5];
       // The bit a receive edge would decode: the first-half sample never
       // lands on the same PCLK as a receive edge.
       case (enc)
@@ -1036,7 +1145,7 @@ module z8030_scc_channel (
       endcase
       // The repeated line bypasses the encoder.
       lp_rep = sd_mode && (n_wr[10][1] || n_lp_on) && !n_lp_send;
-      if (sd_mode || bs_mode || x1) begin
+      if (tsync || x1) begin
         if (tx_edge && lp_rep) n_tx_line = n_txd;
         else if (tx_edge) begin
           case (enc)
@@ -1047,6 +1156,8 @@ module z8030_scc_channel (
         end else if (tx_mid && !lp_rep && enc[1] && n_tx_raw == (enc == 2'd2)) begin
           n_tx_line = ~n_tx_line;
         end
+      end
+      if (sd_mode || bs_mode || x1) begin
         if (rx_half && enc[1]) n_rx_prev = rx_in;
         if (rx_edge && enc == 2'd1) n_rx_prev = rx_in;
       end
@@ -1366,6 +1477,13 @@ module z8030_scc_channel (
   always_ff @(posedge clk) begin
     for (int i = 0; i < 16; i++) if (WR_HELD[i]) wr[i] <= n_wr[i];
     tx_buf <= n_tx_buf; tx_shift <= n_tx_shift;
+    tx_buf_v <= n_tx_buf_v; tbe_vis <= n_tbe_vis;
+    pin_full <= n_pin_full; pin_crc <= n_pin_crc; dtr_full <= n_dtr_full;
+    ev_emp <= n_ev_emp; ev_hold <= n_ev_hold; ev_ipc <= n_ev_ipc; ev_pin <= n_ev_pin; ev_pcrc <= n_ev_pcrc;
+    for (int i = 0; i < WQ; i++) begin
+      wq_v[i] <= n_wq_v[i]; wq_arm[i] <= n_wq_arm[i];
+      wq_cnt[i] <= n_wq_cnt[i]; wq_reg[i] <= n_wq_reg[i]; wq_dat[i] <= n_wq_dat[i];
+    end
     tx_buf_empty <= n_tx_buf_empty; tx_all_sent <= n_tx_all_sent;
     tx_underrun_eom <= n_tx_underrun_eom; tx_ip <= n_tx_ip; txd_q <= n_txd; crc_end <= n_crc_end;
     tbe_hold <= n_tbe_hold;
@@ -1429,30 +1547,18 @@ module z8030_scc_channel (
   end
   assign sync_low_o = sync_dly[3];
 
-  // PCLK rises since the write that filled the transmit buffer, to 5.
-  logic [2:0] wr8_age;
-  always_ff @(posedge clk) begin
-    if (reset_ch)                                    wr8_age <= 3'd5;
-    else if (wr_en && wr_reg == 4'd8 && tx_buf_empty) wr8_age <= 3'd0;
-    else if (pclk_rise && wr8_age != 3'd5)           wr8_age <= wr8_age + 3'd1;
-  end
-
   assign txd = wr[14][3] ? rxd : tx_out;
   assign trxc_out_level = trxc_out_lvl;
   assign rts_n          = ~wr[5][1] & ~rts_hold;
   // WR14 D2: /DTR//REQ is Low while the transmit buffer is empty, High
-  // for the PCLK that loads the flag or sync after a CRC. A write that
-  // fills the buffer shows three PCLKs after its service, for at least two
-  // PCLKs even if the buffer has already moved on.
-  logic dtr_req_hi;
-  assign dtr_req_hi     = ~tx_buf_empty & (wr8_age >= 3'd3) | wr8_age == 3'd3 | wr8_age == 3'd4;
-  assign dtr_n          = wr[14][2] ? dtr_req_hi | crc_end : ~wr[5][7];
+  // for one PCLK as the flag or sync after a CRC loads.
+  assign dtr_n          = wr[14][2] ? dtr_full | crc_end : ~wr[5][7];
   // An input while it clocks the receiver or transmitter.
   assign trxc_drive     = wr[11][2] & (wr[11][6:5] != 2'd1) & (wr[11][4:3] != 2'd1);
   assign wreq_mode      = wr[1][7:5];
-  assign req_tx         = tx_buf_empty & ~crc_end;
+  assign req_tx         = ~pin_full & ~pin_crc;
   assign req_rx         = rx_avail & ~rx_lock;
-  assign tbe            = tx_buf_empty;
+  assign tbe            = ~pin_full;
   assign rx_any         = rx_avail;
 
 

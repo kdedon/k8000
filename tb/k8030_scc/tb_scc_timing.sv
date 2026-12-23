@@ -194,6 +194,9 @@ module tb_scc_timing;
     $display("");
     $display("[5] hardware reset: /AS and /DS Low together");
     scc_write(CH_A, 5, 8'hEA);       // DTR + TxEN + RTS
+    // The write lands at the fourth PCLK rise after its /DS fall (TM PDF
+    // p.26, the recovery time); scc_write ends after the third.
+    phase();
     #1;
     ck(!rts_n[CH_A] && !dtr_n[CH_A], "WR5 D1/D7 assert /RTS and /DTR",
        "p.643 WR5: D1 = RTS, D7 = DTR, both open-drain outputs",

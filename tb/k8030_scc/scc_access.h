@@ -190,8 +190,22 @@ struct SccAccess {
     void settlePoke(const std::string& name) {
         if (name.size() < 3 || (name[0] != 'A' && name[0] != 'B') || name[1] != '_') return;
         const std::string f = name.substr(2);
-        if (f != "RxFIFOLen" && f.compare(0, 10, "RxFIFOData") != 0 && f != "RxIntForced") return;
         auto* r = top->rootp;
+        // A poked buffer state holds for the write side, /W//REQ and
+        // /DTR//REQ too.
+        if (f == "TxBufEmpty") {
+            const uint8_t full = name[0] == 'A' ? !r->z8030_scc__DOT__u_cha__DOT__tx_buf_empty
+                                                : !r->z8030_scc__DOT__u_chb__DOT__tx_buf_empty;
+            auto st = [&](auto& v, auto& p, auto& d, auto& s) { v = full; p = full; d = full; if (full) s = 0; };
+            if (name[0] == 'A')
+                st(r->z8030_scc__DOT__u_cha__DOT__tx_buf_v, r->z8030_scc__DOT__u_cha__DOT__pin_full,
+                   r->z8030_scc__DOT__u_cha__DOT__dtr_full, r->z8030_scc__DOT__u_cha__DOT__tx_all_sent);
+            else
+                st(r->z8030_scc__DOT__u_chb__DOT__tx_buf_v, r->z8030_scc__DOT__u_chb__DOT__pin_full,
+                   r->z8030_scc__DOT__u_chb__DOT__dtr_full, r->z8030_scc__DOT__u_chb__DOT__tx_all_sent);
+            return;
+        }
+        if (f != "RxFIFOLen" && f.compare(0, 10, "RxFIFOData") != 0 && f != "RxIntForced") return;
         const uint8_t bit = name[0] == 'A' ? 0x20 : 0x04;
         const uint8_t c = r->z8030_scc__DOT__ip_cond & bit;
         auto set = [&](auto& reg) { reg = (reg & ~bit) | c; };
