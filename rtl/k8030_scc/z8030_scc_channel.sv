@@ -692,10 +692,11 @@ module z8030_scc_channel (
       n_dp_rxo = d_rx; n_dp_txo = d_tx;
 
       // Transmit clock: a cell starts on tx_edge; tx_mid times the FM
+      // centre. A clock pin's fall starts the cell, its rise is the FM
       // centre. From the DPLL a cell starts at count 16 (and 0 in FM).
       case (n_wr[11][4:3])
-        2'd0:    begin tx_edge = rtxc_up; tx_mid = prev_rtxc & ~rxc_in;  end
-        2'd1:    begin tx_edge = trxc_up; tx_mid = prev_trxc & ~trxc_in; end
+        2'd0:    begin tx_edge = prev_rtxc & ~rxc_in;  tx_mid = rtxc_up; end
+        2'd1:    begin tx_edge = prev_trxc & ~trxc_in; tx_mid = trxc_up; end
         2'd2:    begin tx_edge = brg_edge;  tx_mid = brg_fall;             end
         default: begin tx_edge = n_dp_fm ? dtf : dtr; tx_mid = n_dp_fm ? dtr : dtf; end
       endcase
