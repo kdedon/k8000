@@ -1196,13 +1196,15 @@ module z8030_scc_channel (
         end else begin
           case (n_rx_state)
             // Start bit on RxD Low; x1 samples bit 0 on the next edge.
+            // The count starts after the detecting clock, so the recheck
+            // and the samples land half a bit after it and on each centre.
             // A break holds the receiver until RxD returns High.
             RX_IDLE: if (!rxa && !n_rx_break) begin
               n_rx_shift = 8'h00; n_rx_bit_count = 4'd0;
               n_rx_state     = x1 ? RX_DATA : RX_START;
-              n_rx_sub_count = x1 ? 7'd0 : 7'd1;
+              n_rx_sub_count = 7'd0;
             end
-            // A start bit gone High by mid-bit was a glitch.
+            // A start bit gone High half a bit after detection was a glitch.
             RX_START: begin
               n_rx_sub_count = n_rx_sub_count + 7'd1;
               if (n_rx_sub_count == rx_mid && rxa) begin

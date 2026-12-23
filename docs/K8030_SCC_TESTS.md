@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (226 files from 149 tests); make fragment
+`vectors/k8030_scc/*.vec` (227 files from 150 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -174,6 +174,7 @@ vector, except the controls named, fails on the RTL before its change.
   TestPins_BSyncRR1CRCHeld, TestPins_RR1EOFResetOutsideSDLC (End of Frame
   outside SDLC, after a mode change), TestPins_SDLCRR1NextFrameUpdates.
 * Receiver on the BRG fall (row 45): TestPins_AsyncRxOnBRGFall.
+* Async start bit recheck (row 46): TestPins_AsyncStartGlitchHalfBit.
 * /SYNC as an output in SDLC (row 37): TestPins_SyncCrystalOption, a
   copy of TestSyncPinOutput with WR11 D7 set on B (/SYNC B not driven).
   Expectations edited by script to UM010901 PDF p.18 and p.98, TM PDF p.14
@@ -183,7 +184,7 @@ vector, except the controls named, fails on the RTL before its change.
 
 ## What is covered
 
-226 files from 149 tests, all PASS. 173 are pure pin vectors (`F POKES
+227 files from 150 tests, all PASS. 174 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -197,7 +198,7 @@ alone is 40, one per phase offset).
 | BRG and clock mux | TestPins_ZeroCount, TestPins_ZeroCountIEOff, TestPins_BRGTimeConstant (2), TestPins_BRGTimeConstantAtReload, TestPins_BRGChannelResetKeepsCount, TestPins_BRGHardwareResetLoadClock, TestPins_BRGRestartResumesCount, TestPins_BRGStartUp, TestPins_TRxCOutBRG, TestPins_TRxCEchoBRGOff, TestPins_TRxCDirection, TestG81_8_BRGSourceRTxC, TestG81_8_ClockMuxRouting (2) |
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3), TestPins_TxFiveOrLessAsync, TestPins_TxFiveOrLessAsyncParity |
-| async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx, TestPins_AsyncRxOnBRGFall |
+| async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx, TestPins_AsyncRxOnBRGFall, TestPins_AsyncStartGlitchHalfBit |
 | SDLC and SDLC Loop | TestSDLC* (34 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx, TestPins_SDLCTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SDLCTxIPNoResetAroundCRC, TestPins_SDLCTxWriteDuringCRC, TestPins_SDLCTxFiveOrLess, TestPins_SDLCRR1HeldAfterCRCError, TestPins_SDLCRR1NextFrameUpdates, TestPins_RR1EOFResetOutsideSDLC |
 | monosync, bisync, external sync | TestSync* (22 files), TestPins_SyncLoopX21, TestPins_SyncCrystalOption, TestPins_SyncTxTBEAroundCRC, TestPins_SyncTxWriteDuringCRC, TestPins_BSyncRR1CRCHeld |
 | DPLL, NRZI, FM | TestDPLL*, TestEncode* (16 files), TestPins_RR10MissNRZI |
@@ -303,10 +304,11 @@ source is silent; the reading taken is stated.
 | 43 | /TRxC echo of the BRG and the DPLL outputs | TM PDF p.67 (printed 6-2) Fig 6-1; UM010901 PDF p.73 (printed 3-12) Fig 3-10: the ECHO buffer drawn inverting; UM010901 PDF p.62 (printed 3-1): the BRG output "set High" on start-up | INFERRED (figure-only: the echoes it reaches, the start level) | the echo of the BRG and of the DPLL outputs is the inverse of the source, starting Low; with the BRG off the flip-flop holds, so the echo and the DPLL's BRG clock hold. TestPins_TRxCOutBRG, TestPins_TRxCEchoBRGOff, TestPins_BRG*, TestTickPinsStartBitIsAFullBitWide, TestDPLL* |
 | 44 | RR1 End of Frame and CRC error with the FIFO empty | TM PDF p.95 (printed 7-20) and UM010901 PDF p.130 (printed 5-23) RR1 D7, D6 | SPEC; INFERRED (the last character read out as the one shown; async framing error not held) | in sync and SDLC, D6 and (SDLC) D7 keep the last character's status with the FIFO empty until Error Reset or the next character; D7 reads 0 outside SDLC. TestPins_SDLCRR1HeldAfterCRCError, TestPins_BSyncRR1CRCHeld, TestPins_RR1EOFResetOutsideSDLC, TestPins_SDLCRR1NextFrameUpdates |
 | 45 | Receiver clocked from the BRG | TM PDF p.67 (printed 6-2) Fig 6-1; TM PDF p.66 (printed 6-1): "the receiver samples data on the falling edge"; UM010901 PDF p.73 (printed 3-12) Fig 3-10; TM PDF p.72 (printed 6-7) Fig 6-8 | SPEC; INFERRED (FM decode edge) | the receiver takes the BRG output's fall as its clock (in FM the first half on the rise, the decode on the fall); a DPLL clocked from the BRG counts on its fall. TestPins_AsyncRxOnBRGFall (the BRG echoed on /TRxC) and the BRG-clocked receive vectors, re-derived from the reference receive model |
+| 46 | Async start bit recheck | DS PDF p.4-5 (printed 634-635): "checks the signal one-half a bit time after a Low level is detected" | SPEC; INFERRED (the count from the clock after detection) | x16/x32/x64: the k/2-th receive clock after detection rechecks RxD; High is a glitch. Samples follow every k clocks on that centre. TestPins_AsyncStartGlitchHalfBit |
 
 ## Known gaps
 
-* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30-45 INFERRED in whole or part.
+* Rows 1, 5, 15, 16 OPEN; rows 20, 23, 25-28 and 30-46 INFERRED in whole or part.
 * OPEN, with row 15: the other System Timing rows of DS PDF p.21 (printed
   651) are not modelled: TdRXC(REQ), TdRXC(W), TdRXC(INT) (8-12 TcPC) and
   TdTXC(REQ), TdTXC(W), TdTXC(DRQ), TdTXC(INT).
