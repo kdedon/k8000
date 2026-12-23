@@ -77,6 +77,14 @@ module z8030_scc_channel (
   logic [1:0]  rx_fifo_len;          // 0..3
   logic [1:0]  rx_err_sticky;        // overrun, parity
   logic [1:0]  rx_held;              // End of Frame, CRC error of the last character read
+  // Receive stage ahead of the FIFO, entry 0 oldest: data, RR1 D7:D4,
+  // residue, PCLK rises left.
+  logic        rs_v    [2];
+  logic [7:0]  rs_data [2];
+  logic [3:0]  rs_err  [2];
+  logic [3:1]  rs_res  [2];
+  logic [3:0]  rs_cnt  [2];
+  logic [3:1]  rx_res_vis;           // RR1 D3:D1, from the last character loaded
   logic [2:0]  rx_shift_err;         // framing, -, parity
   logic        tx_underrun_eom;      // RR0 D6
   logic [15:0] baud_counter;         // BRG down counter
@@ -197,7 +205,7 @@ module z8030_scc_channel (
     case (rd_reg)
       4'd0:    rd_data = {brk_rr0, unr_rr0, cts_rr0, hunt_rr0, dcd_rr0, tx_buf_empty & (tbe_hold == 2'd0),
                           zc_rr0, rx_avail};
-      4'd1:    rd_data = {rx_vis_err, sdlc ? sd_residue : 3'b011, tx_all_sent | sync_mode};
+      4'd1:    rd_data = {rx_vis_err, sdlc ? rx_res_vis : 3'b011, tx_all_sent | sync_mode};
       4'd8:    rd_data = rx_avail ? rx_fifo_data[0] : 8'h00;
       // The missing-clock bits read 0 in NRZI.
       4'd10:   rd_data = {dp_miss1 & dp_fm, dp_miss2 & dp_fm, 1'b0, lp_send, 2'd0, lp_on & ~wr[4][4], 1'b0};
@@ -247,6 +255,14 @@ module z8030_scc_channel (
   logic [3:0]  n_rx_fifo_err  [3];
   logic [1:0]  n_rx_fifo_len;
   logic [1:0]  n_rx_err_sticky, n_rx_held;
+  logic        n_rs_v    [2];
+  logic [7:0]  n_rs_data [2];
+  logic [3:0]  n_rs_err  [2];
+  logic [3:1]  n_rs_res  [2];
+  logic [3:0]  n_rs_cnt  [2];
+  logic [3:1]  n_rx_res_vis;
+  logic        rs_ld;
+  logic [3:0]  rs_n;
   logic        rx_err_rst;
   logic [2:0]  n_rx_shift_err;
   logic [7:0]  n_rx_shift;
@@ -447,6 +463,11 @@ module z8030_scc_channel (
       n_rx_fifo_data[i] = rx_fifo_data[i]; n_rx_fifo_err[i] = rx_fifo_err[i];
     end
     n_rx_fifo_len = rx_fifo_len; n_rx_err_sticky = rx_err_sticky; n_rx_held = rx_held; rx_err_rst = 1'b0;
+    for (int i = 0; i < 2; i++) begin
+      n_rs_v[i] = rs_v[i]; n_rs_data[i] = rs_data[i]; n_rs_err[i] = rs_err[i];
+      n_rs_res[i] = rs_res[i]; n_rs_cnt[i] = rs_cnt[i];
+    end
+    n_rx_res_vis = rx_res_vis; rs_ld = 1'b0; rs_n = 4'd8;
     n_rx_shift_err = rx_shift_err; n_rx_shift = rx_shift; n_rx_state = rx_state;
     n_rx_bit_count = rx_bit_count; n_rx_sub_count = rx_sub_count;
     n_rx_break = brk_now;
@@ -493,6 +514,10 @@ module z8030_scc_channel (
       n_dcd_sync = dcd_live; n_cts_sync = cts_live;
       for (int i = 0; i < 3; i++) begin n_rx_fifo_data[i] = 8'h00; n_rx_fifo_err[i] = 4'h0; end
       n_rx_fifo_len = 2'd0; n_rx_err_sticky = 2'b00; n_rx_held = 2'b00; n_rx_shift_err = 3'b000;
+      for (int i = 0; i < 2; i++) begin
+        n_rs_v[i] = 1'b0; n_rs_data[i] = 8'h00; n_rs_err[i] = 4'h0; n_rs_res[i] = 3'b011; n_rs_cnt[i] = 4'd0;
+      end
+      n_rx_res_vis = 3'b011;
       n_rx_int_next_char = 1'b1; n_rx_int_forced = 1'b0; n_rx_lock = 1'b0;
       n_rx_state = RX_IDLE; n_rx_shift = 8'h00; n_rx_bit_count = 4'd0;
       n_rx_sub_count = 7'd0;
@@ -1268,22 +1293,43 @@ module z8030_scc_channel (
 
         end
 
+        if (rx_push && !sd_mode) rx_data = rx_data | rx_fill;
+      end
+
+      // A received character waits in the stage and reaches the FIFO 8
+      // PCLK rises after its sampling rise in async, 9 in sync and SDLC,
+      // one more on the BRG or DPLL; a third character sends the oldest in
+      // at once.
+      for (int i = 0; i < 2; i++) if (rs_v[i]) n_rs_cnt[i] = rs_cnt[i] - 4'd1;
+      rs_ld = rs_v[0] && (rs_cnt[0] == 4'd1 || (rx_push && rs_v[1]));
+      if (rs_ld) begin
+        n_rs_v[0] = rs_v[1]; n_rs_data[0] = rs_data[1]; n_rs_err[0] = rs_err[1];
+        n_rs_res[0] = rs_res[1]; n_rs_cnt[0] = rs_cnt[1] - 4'd1;
+        n_rs_v[1] = 1'b0;
         // Into the FIFO; a full FIFO loses its newest entry to this
         // character, tagged with overrun.
-        if (rx_push) begin
-          if (!sd_mode) rx_data = rx_data | rx_fill;
-          if (n_rx_fifo_len == 2'd3) begin
-            n_rx_fifo_data[2] = rx_data;
-            n_rx_fifo_err[2]  = rx_err | 4'h2;
-          end else begin
-            n_rx_fifo_data[n_rx_fifo_len] = rx_data;
-            n_rx_fifo_err[n_rx_fifo_len]  = rx_err;
-            n_rx_fifo_len = n_rx_fifo_len + 2'd1;
-          end
-          n_rx_err_sticky = n_rx_err_sticky | n_rx_fifo_err[0][1:0];
-          if (n_rx_int_next_char) begin
-            n_rx_int_forced = 1'b1; n_rx_int_next_char = 1'b0;
-          end
+        if (n_rx_fifo_len == 2'd3) begin
+          n_rx_fifo_data[2] = rs_data[0];
+          n_rx_fifo_err[2]  = rs_err[0] | 4'h2;
+        end else begin
+          n_rx_fifo_data[n_rx_fifo_len] = rs_data[0];
+          n_rx_fifo_err[n_rx_fifo_len]  = rs_err[0];
+          n_rx_fifo_len = n_rx_fifo_len + 2'd1;
+        end
+        n_rx_err_sticky = n_rx_err_sticky | n_rx_fifo_err[0][1:0];
+        n_rx_res_vis    = rs_res[0];
+        if (n_rx_int_next_char) begin
+          n_rx_int_forced = 1'b1; n_rx_int_next_char = 1'b0;
+        end
+      end
+      rs_n = (sync_mode ? 4'd9 : 4'd8) + {3'd0, wr[11][6]};
+      if (rx_push) begin
+        if (n_rs_v[0]) begin
+          n_rs_v[1] = 1'b1; n_rs_data[1] = rx_data; n_rs_err[1] = rx_err;
+          n_rs_res[1] = n_sd_residue; n_rs_cnt[1] = rs_n;
+        end else begin
+          n_rs_v[0] = 1'b1; n_rs_data[0] = rx_data; n_rs_err[0] = rx_err;
+          n_rs_res[0] = n_sd_residue; n_rs_cnt[0] = rs_n;
         end
       end
 
@@ -1334,6 +1380,11 @@ module z8030_scc_channel (
       rx_fifo_data[i] <= n_rx_fifo_data[i]; rx_fifo_err[i] <= n_rx_fifo_err[i];
     end
     rx_fifo_len <= n_rx_fifo_len; rx_err_sticky <= n_rx_err_sticky; rx_held <= n_rx_held;
+    for (int i = 0; i < 2; i++) begin
+      rs_v[i] <= n_rs_v[i]; rs_data[i] <= n_rs_data[i]; rs_err[i] <= n_rs_err[i];
+      rs_res[i] <= n_rs_res[i]; rs_cnt[i] <= n_rs_cnt[i];
+    end
+    rx_res_vis <= n_rx_res_vis;
     rx_shift_err <= n_rx_shift_err; rx_shift <= n_rx_shift; rx_state <= n_rx_state;
     rx_bit_count <= n_rx_bit_count; rx_sub_count <= n_rx_sub_count;
     rx_break <= n_rx_break;

@@ -199,10 +199,12 @@ module z8030_scc (
   end
 
   // A register access is serviced at the PCLK rise that sees the /DS fall;
-  // one held by Wait at the first rise that sees its buffer ready.
+  // a write held by Wait at the first rise that sees its buffer ready, a
+  // read held by Wait at the PCLK fall after the receive load.
   logic       bus_cycle, bus_rd, bus_wr, wait_wr_q, wait_rd_q;
+  logic [1:0] rx_fall_svc;
   assign bus_cycle = pclk_rise & ds_fall_p & as_intack_now & bus_active_n & ds_cs1_now;
-  assign bus_rd    = bus_cycle &  ds_rw_now & ~wait_rd_q;
+  assign bus_rd    = bus_cycle &  ds_rw_now & ~wait_rd_q | (|rx_fall_svc);
   assign bus_wr    = bus_cycle & ~ds_rw_now & ~wait_wr_q;
 
   // WR2 and WR9 are the chip's, written from either channel.
@@ -294,6 +296,10 @@ module z8030_scc (
       if (ds_strobe)   pend_ds_fall     <= 1'b1;
       if (ds_rise)     pend_ds_rise     <= 1'b1;
       if (intack_rise) pend_intack_rise <= 1'b1;
+      if (|rx_fall_svc) begin
+        ad_out_q     <= rd_mux;
+        pend_ds_fall <= 1'b0;
+      end
     end
     // A held access abandoned at /DS rise is dropped.
     if (ds_rise && (ds_rw_now ? wait_rd_q : wait_wr_q)) pend_ds_fall <= 1'b0;
@@ -348,12 +354,16 @@ module z8030_scc (
   // pulls the pin Low at the /DS fall and is held off; the first PCLK rise
   // that sees the buffer ready services it and the pin floats at the next
   // PCLK fall, with the Request assert. A /DS rise drops it.
+  // On receive the load's PCLK rise counts as ready: the Wait release and
+  // the held RR8 read's service come at the next PCLK fall.
   // Request: the buffer state at a PCLK rise reaches the pin at the next
-  // PCLK fall, not while /DS is Low. The WR8 write or RR8 read releases it
-  // at /DS, and its service rise takes no state from before it.
+  // PCLK fall, not while /DS is Low; on receive the state after the rise. The WR8 write or RR8 read releases it
+  // at /DS, and its service rise takes no state from before it. After an
+  // RR8 read, Request on Receive asserts again no sooner than the fall
+  // after the fifth PCLK rise counted from the /DS rise's PCLK cycle.
   logic       acc_8, acc_a, sel;
   logic [1:0] acc_ch, rdy, rdy_q, wait_wr_c, wait_rd_c, wait_wr_cq, wait_rd_cq;
-  logic [1:0] wait_q, req_cond_q, req_q;
+  logic [1:0] wait_q, wait_svc, req_cond_q, req_q;
   assign acc_8 = ~as_cs_n & as_intack_n & (as_ad[4:1] == 4'd8);
   assign acc_a = shift_right ? as_ad[0] : as_ad[5];
   assign sel   = ~ds_q & ~as_cs_n & as_intack_n;
@@ -372,6 +382,9 @@ module z8030_scc (
       svc[c] = (ch_wreq_mode[c][0] ? bus_rd : bus_wr) & (bus_reg_n == 4'd8) & (bus_ch_n == (c == 1));
   assign wait_wr_q = |wait_wr_cq;
   assign wait_rd_q = |wait_rd_cq;
+  always_comb
+    for (int c = 0; c < 2; c++)
+      rx_fall_svc[c] = pclk_fall & wait_q[c] & (ch_wreq_mode[c] == 3'b101) & ch_rx_any[c];
 
   // Justification: the Wait decision, registered off the bus service path.
   always_ff @(posedge clk) begin
@@ -386,10 +399,14 @@ module z8030_scc (
     for (int c = 0; c < 2; c++) begin
       if (ch_reset[c] || ds_rise)
         wait_q[c] <= 1'b0;
-      else if (ds_strobe && ds_cs1_now && (ds_rw_now ? wait_rd_cq[c] : wait_wr_cq[c]))
+      else if (ds_strobe && ds_cs1_now && (ds_rw_now ? wait_rd_cq[c] & ~ch_rx_any[c] : wait_wr_cq[c]))
         wait_q[c] <= 1'b1;
-      else if (pclk_fall && (ch_wreq_mode[c][2:1] != 2'b10 || rdy_q[c]))
+      else if (pclk_fall && (ch_wreq_mode[c][2:1] != 2'b10 || wait_svc[c] ||
+                             (ch_wreq_mode[c][0] ? ch_rx_any[c] : rdy_q[c])))
         wait_q[c] <= 1'b0;
+      // A held access serviced at a rise releases the pin at the next fall
+      // whatever the buffer state by then.
+      wait_svc[c] <= wait_q[c] & (wait_svc[c] | svc[c]) & ~ds_rise;
     end
   end
 
@@ -402,12 +419,32 @@ module z8030_scc (
     end
   end
 
+  // PCLK rises from the PCLK cycle (fall to fall) holding the RR8 read's
+  // /DS rise, that cycle's rise first; 7 while the read's /DS is Low.
+  logic       pclk_hi;
+  logic [2:0] rd8_rises [2];
+  always_ff @(posedge clk) begin
+    if (pclk_rise)      pclk_hi <= 1'b1;
+    else if (pclk_fall) pclk_hi <= 1'b0;
+    for (int c = 0; c < 2; c++) begin
+      if (ch_reset[c])
+        rd8_rises[c] <= 3'd5;
+      else if (ds_strobe && acc_ch[c] && ch_wreq_mode[c][0])
+        rd8_rises[c] <= 3'd7;
+      else if (ds_rise && rd8_rises[c] == 3'd7)
+        rd8_rises[c] <= {2'b00, pclk_rise | pclk_hi & ~pclk_fall};
+      else if (pclk_rise && rd8_rises[c] < 3'd5)
+        rd8_rises[c] <= rd8_rises[c] + 3'd1;
+    end
+  end
+
   always_ff @(posedge clk) begin
     for (int c = 0; c < 2; c++) begin
       if (ch_reset[c] || (ds_strobe && acc_ch[c]))
         req_q[c] <= 1'b0;
       else if (pclk_fall && !sel)
-        req_q[c] <= (ch_wreq_mode[c][2:1] == 2'b11) & req_cond_q[c];
+        req_q[c] <= (ch_wreq_mode[c][2:1] == 2'b11) &
+                    (ch_wreq_mode[c][0] ? ch_req_rx[c] & rd8_rises[c] == 3'd5 : req_cond_q[c]);
     end
   end
 
