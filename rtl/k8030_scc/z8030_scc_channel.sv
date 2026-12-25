@@ -125,6 +125,7 @@ module z8030_scc_channel (
   // PCLK rises until a status change shows (0 none): the buffer empty, the
   // CRC hold, its end; the /W//REQ empty state, its CRC pulse.
   logic [2:0]  ev_emp, ev_hold, ev_ipc, ev_pin, ev_pcrc;
+  logic [2:0]  ev_eom;               // PCLK rises to Tx Underrun/EOM set by a CRC, abort or no-CRC load
   // Writes on their way to the registers, oldest in entry 0: armed at
   // the /DS rise, then PCLK rises to go.
   logic        wq_v [WQ], wq_arm [WQ];
@@ -262,12 +263,12 @@ module z8030_scc_channel (
   logic [7:0]  n_wr [16];
   logic [7:0]  n_tx_buf, n_tx_shift, tx_ld;
   logic        n_tx_buf_v, n_tbe_vis, n_pin_full, n_pin_crc, n_dtr_full;
-  logic [2:0]  n_ev_emp, n_ev_hold, n_ev_ipc, n_ev_pin, n_ev_pcrc, tdly;
+  logic [2:0]  n_ev_emp, n_ev_hold, n_ev_ipc, n_ev_pin, n_ev_pcrc, n_ev_eom, tdly;
   logic        n_wq_v [WQ], n_wq_arm [WQ];
   logic [2:0]  n_wq_cnt [WQ];
   logic [3:0]  n_wq_reg [WQ];
   logic [7:0]  n_wq_dat [WQ];
-  logic        wq_put, wq8, land8, tx_ready, tx_take, tx_hold_go, tx_ipc_go;
+  logic        wq_put, wq8, land8, tx_ready, tx_take, tx_hold_go, tx_ipc_go, tx_eom_go;
   logic        tsync;
   logic [6:0]  cm_half;
   logic        n_tx_buf_empty, n_tx_all_sent, n_tx_underrun_eom, n_tx_ip, n_txd, n_crc_end;
@@ -494,9 +495,10 @@ module z8030_scc_channel (
     n_tx_buf_v = tx_buf_v; n_tbe_vis = tbe_vis;
     n_pin_full = pin_full; n_pin_crc = pin_crc; n_dtr_full = dtr_full;
     n_ev_emp = ev_emp; n_ev_hold = ev_hold; n_ev_ipc = ev_ipc; n_ev_pin = ev_pin; n_ev_pcrc = ev_pcrc;
+    n_ev_eom = ev_eom;
     tx_ld = 8'h00; tdly = 3'd4;
     wq_put = 1'b0; wq8 = 1'b0; land8 = 1'b0; tx_ready = 1'b0;
-    tx_take = 1'b0; tx_hold_go = 1'b0; tx_ipc_go = 1'b0;
+    tx_take = 1'b0; tx_hold_go = 1'b0; tx_ipc_go = 1'b0; tx_eom_go = 1'b0;
     tsync = 1'b0; cm_half = 7'h7F;
 
     // A WR8 write lands at the fifth PCLK rise after its /DS rise, any
@@ -591,6 +593,7 @@ module z8030_scc_channel (
       n_tx_buf_v = 1'b0; n_tbe_vis = 1'b0;
       n_pin_full = 1'b0; n_pin_crc = 1'b0; n_dtr_full = 1'b0;
       n_ev_emp = 3'd0; n_ev_hold = 3'd0; n_ev_ipc = 3'd0; n_ev_pin = 3'd0; n_ev_pcrc = 3'd0;
+      n_ev_eom = 3'd0;
       for (int i = 0; i < WQ; i++) begin n_wq_v[i] = 1'b0; n_wq_arm[i] = 1'b0; end
       n_tx_underrun_eom = 1'b1;
       n_ext_ip = 1'b0; n_ext_latch_closed = 1'b0;
@@ -670,7 +673,7 @@ module z8030_scc_channel (
               // The buffer empties at once.
               n_tx_buf_empty = 1'b1; n_tbe_hold = 2'd0; n_tbe_vis = 1'b0;
               n_tx_buf_v = 1'b0; n_pin_full = 1'b0; n_dtr_full = 1'b0;
-              n_ev_emp = 3'd0; n_ev_hold = 3'd0; n_ev_pin = 3'd0;
+              n_ev_emp = 3'd0; n_ev_hold = 3'd0; n_ev_pin = 3'd0; n_ev_eom = 3'd0;
               if (!n_tx_underrun_eom) begin
                 n_tx_underrun_eom = 1'b1;
                 if (n_wr[15][6]) `SCC_EXT_RAISE
@@ -762,6 +765,12 @@ module z8030_scc_channel (
         if (n_wr[1][1]) n_tx_ip = 1'b1;
       end
       if (n_ev_hold == 3'd1) begin n_tbe_vis = 1'b1; n_tx_ip = 1'b0; end
+      // Tx Underrun/EOM from a CRC, abort or no-CRC load, after the
+      // buffer-state delay.
+      if (n_ev_eom == 3'd1 && !n_tx_underrun_eom) begin
+        n_tx_underrun_eom = 1'b1;
+        if (n_wr[15][6]) `SCC_EXT_RAISE
+      end
       if (n_ev_ipc == 3'd1) begin
         n_tbe_vis = 1'b0; n_crc_end = 1'b1;
         if (n_wr[1][1]) n_tx_ip = 1'b1;
@@ -771,6 +780,7 @@ module z8030_scc_channel (
       if (n_ev_pcrc == 3'd1) n_pin_crc = 1'b1;
       if (n_ev_emp != 3'd0)  n_ev_emp = n_ev_emp - 3'd1;
       if (n_ev_hold != 3'd0) n_ev_hold = n_ev_hold - 3'd1;
+      if (n_ev_eom != 3'd0)  n_ev_eom = n_ev_eom - 3'd1;
       if (n_ev_ipc != 3'd0)  n_ev_ipc = n_ev_ipc - 3'd1;
       if (n_ev_pin != 3'd0)  n_ev_pin = n_ev_pin - 3'd1;
       if (n_ev_pcrc != 3'd0) n_ev_pcrc = n_ev_pcrc - 3'd1;
@@ -914,7 +924,7 @@ module z8030_scc_channel (
       bs_ext  = is_ext_sync(n_wr[4][5:2]);
       tsync   = n_wr[4][3:2] == 2'b00;
       // Leaving sync ends a CRC or abort hold.
-      if (!tsync) begin n_tbe_hold = 2'd0; n_tbe_vis = 1'b0; n_ev_hold = 3'd0; end
+      if (!tsync) begin n_tbe_hold = 2'd0; n_tbe_vis = 1'b0; n_ev_hold = 3'd0; n_ev_eom = 3'd0; end
 
       // Loop Mode: TxD repeats RxD while the transmitter parks a flag at
       // the end of the zero inserter. Taking the loop sends one 0 (the
@@ -977,8 +987,7 @@ module z8030_scc_channel (
               n_sd_tx_sr = ~n_sd_tx_crc; n_sd_tx_n = 5'd16; n_sd_tx_kind = 2'd2; n_tbe_hold = 2'd1;
               tx_hold_go = 1'b1;
             end
-            n_tx_underrun_eom = 1'b1;
-            if (n_wr[15][6]) `SCC_EXT_RAISE
+            tx_eom_go = 1'b1;
           end else begin
             n_sd_tx_sr = {8'h00, n_wr[10][3] && !lp_loop ? 8'hFF : n_wr[7]}; n_sd_tx_n = 5'd8; n_sd_tx_kind = 2'd0;
           end
@@ -1020,14 +1029,10 @@ module z8030_scc_channel (
           end else if (!n_tx_underrun_eom && n_wr[5][0]) begin
             n_sd_tx_sr = n_sd_tx_crc; n_sd_tx_n = 5'd16; n_sd_tx_kind = 2'd2; n_tbe_hold = 2'd1;
             tx_hold_go = 1'b1;
-            n_tx_underrun_eom = 1'b1;
-            if (n_wr[15][6]) `SCC_EXT_RAISE
+            tx_eom_go = 1'b1;
           end else begin
             // Sync idle; bisync keeps its 16-bit sync with WR10 D0.
-            if (!n_tx_underrun_eom) begin
-              n_tx_underrun_eom = 1'b1;
-              if (n_wr[15][6]) `SCC_EXT_RAISE
-            end
+            if (!n_tx_underrun_eom) tx_eom_go = 1'b1;
             if (n_wr[4][5:4] == 2'b01) begin
               n_sd_tx_sr = {n_wr[7], n_wr[6]}; n_sd_tx_n = 5'd16;
             end else if (n_wr[10][0]) begin
@@ -1120,6 +1125,7 @@ module z8030_scc_channel (
       tdly = (tsync ? 3'd5 : 3'd4) + {2'b00, n_wr[11][4]};
       if (tx_take) begin n_tx_buf_v = 1'b0; n_ev_emp = tdly; n_ev_pin = tdly + 3'd1; end
       if (tx_hold_go) n_ev_hold = tdly;
+      if (tx_eom_go)  n_ev_eom = tdly;
       if (tx_ipc_go) begin n_ev_ipc = tdly; n_ev_pcrc = tdly + 3'd1; end
 
       if (n_rts_hold && n_tx_all_sent && !n_tx_buf_v) n_rts_hold = 1'b0;
@@ -1480,6 +1486,7 @@ module z8030_scc_channel (
     tx_buf_v <= n_tx_buf_v; tbe_vis <= n_tbe_vis;
     pin_full <= n_pin_full; pin_crc <= n_pin_crc; dtr_full <= n_dtr_full;
     ev_emp <= n_ev_emp; ev_hold <= n_ev_hold; ev_ipc <= n_ev_ipc; ev_pin <= n_ev_pin; ev_pcrc <= n_ev_pcrc;
+    ev_eom <= n_ev_eom;
     for (int i = 0; i < WQ; i++) begin
       wq_v[i] <= n_wq_v[i]; wq_arm[i] <= n_wq_arm[i];
       wq_cnt[i] <= n_wq_cnt[i]; wq_reg[i] <= n_wq_reg[i]; wq_dat[i] <= n_wq_dat[i];
