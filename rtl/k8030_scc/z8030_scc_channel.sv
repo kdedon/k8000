@@ -1208,12 +1208,13 @@ module z8030_scc_channel (
           end
           rx_crc_pre = n_sd_hunt;
           // Loop: Go Active On Poll and an EOP (the seventh 1) go on loop;
-          // on loop a flag then an EOP with it set take the loop.
+          // on loop a flag then an EOP with it set and the transmitter
+          // enabled take the loop.
           if (n_wr[10][1] || n_lp_on) begin
             if (n_lp_send || !n_wr[10][1] && n_sd_rx_ones >= 4'd7) ;
             else if (n_sd_rx_ones == 4'd7 && !n_lp_on) n_lp_on = n_wr[10][4];
             else if (n_sd_rx_ones == 4'd7) begin
-              n_lp_send = n_lp_poll && n_wr[10][4]; n_lp_poll = 1'b0;
+              n_lp_send = n_lp_poll && n_wr[10][4] && tx_en; n_lp_poll = 1'b0;
             end else if (n_lp_on && n_sd_rx_raw == n_wr[7]) n_lp_poll = 1'b1;
           end
           // A parity bit is assembled after the data.

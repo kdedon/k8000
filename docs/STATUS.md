@@ -30,7 +30,7 @@
 | CIO vectors | `make test-cio` | 199 of 199 (53 partial, 61 hand-written) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |
 | CIO daisy-chain acknowledge | `make test-cio-iack` | 10 of 10 |
-| SCC vectors | `make test-scc` | 244 of 244 |
+| SCC vectors | `make test-scc` | 246 of 246 |
 | SCC timing | `make test-scc-timing` | 15 of 15 |
 | SCC daisy-chain acknowledge | `make test-scc-iack` | 12 of 12 |
 | SCC async receive, sender off rate | `make test-scc-async-rx` | 14 of 14 (-3% to +3%, one and two stop bits; +/-10% fails as it must) |
