@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (248 files from 166 tests); make fragment
+`vectors/k8030_scc/*.vec` (254 files from 167 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -213,7 +213,7 @@ vector, except the controls named, fails on the RTL before its change.
 
 ## What is covered
 
-248 files from 166 tests, all PASS. 195 are pure pin vectors (`F POKES
+254 files from 167 tests, all PASS. 201 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -228,7 +228,7 @@ alone is 40, one per phase offset).
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3), TestPins_TxFiveOrLessAsync, TestPins_TxFiveOrLessAsyncParity |
 | async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_AsyncErrorResetUnlockedParity, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx, TestPins_AsyncRxOnBRGFall, TestPins_AsyncStartGlitchHalfBit |
-| SDLC and SDLC Loop | TestSDLC* (43 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx, TestPins_SDLCTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SDLCTxIPNoResetAroundCRC, TestPins_SDLCTxEOMNoCRC, TestPins_SDLCTxWriteDuringCRC, TestPins_SDLCTxFiveOrLess, TestPins_SDLCRR1HeldAfterCRCError, TestPins_SDLCRR1NextFrameUpdates, TestPins_RR1EOFResetOutsideSDLC, TestPins_SDLCErrorResetUnlockedHead, TestPins_SDLCErrorResetLosesSpecial |
+| SDLC and SDLC Loop | TestSDLC* (49 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx, TestPins_SDLCTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SDLCTxIPNoResetAroundCRC, TestPins_SDLCTxEOMNoCRC, TestPins_SDLCTxWriteDuringCRC, TestPins_SDLCTxFiveOrLess, TestPins_SDLCRR1HeldAfterCRCError, TestPins_SDLCRR1NextFrameUpdates, TestPins_RR1EOFResetOutsideSDLC, TestPins_SDLCErrorResetUnlockedHead, TestPins_SDLCErrorResetLosesSpecial |
 | monosync, bisync, external sync | TestSync* (22 files), TestPins_SyncLoopX21, TestPins_SyncCrystalOption, TestPins_SyncTxTBEAroundCRC, TestPins_SyncTxWriteDuringCRC, TestPins_BSyncRR1CRCHeld |
 | DPLL, NRZI, FM | TestDPLL*, TestEncode* (16 files), TestPins_RR10MissNRZI |
 
@@ -340,14 +340,14 @@ source is silent; the reading taken is stated.
 | 50 | Leaving SDLC Loop with Loop Mode cleared | TM PDF p.64 (printed 5-15), UM010901 PDF p.106 (printed 4-31): "as soon as an EOP is received, or immediately, if the receiver is already in Hunt mode because of the receipt of an EOP"; TM PDF p.88 (printed 7-13) WR10 D1: "waits for the next EOP to go off loop"; against: TM PDF p.23 (printed 2-8) "immediately disconnects" | SPEC | on loop, not sending, with WR10 D1 clear: off loop (RR10 D1 = 0, TxD the transmitter's) at the seventh 1 of an EOP, or at once while in the Hunt an EOP started (no flag since, receiver not disabled since); Hunt from WR3 Enter Hunt or a disabled receiver does not count, and a WR3 Enter Hunt leaves the EOP's Hunt standing. TestSDLCLoopExit, TestSDLCLoopExitInHunt |
 | 51 | SDLC Loop take: the flags overlap | UM010901 PDF p.239 (printed 6-104) Fig. 6 note 7: "Note that the flags overlap"; TM PDF p.63 (printed 5-14): the parked flag "is shifted to the end of the zero inserter" | INFERRED (app note only) | at the take the parked flag goes out at the next transmit bit, its 0 standing for the EOP's last 1; data written early starts at bit 16 from the EOP's 0. TestSDLCLoopTakeOverlap, TestSDLCLoopSecondTake, TestSDLCLoopExitAfterFrame, TestSDLCLoopSendFrame, TestSDLCLoopNRZI |
 | 52 | SDLC Loop take with the transmitter disabled | TM PDF p.84 (printed 7-9) WR5 D3: TxD sends 1s when disabled "unless ... SDLC Loop mode is selected"; TM PDF p.63 (printed 5-14): the transmitter sends the parked flag after the EOP is changed into a flag | INFERRED (ruling) | the take needs WR5 D3 set and, under Auto Enables, /CTS Low; an EOP that finds the transmitter disabled is repeated whole and still uses up the flag before it. TestSDLCLoopTakeTxDisabled |
+| 53 | SDLC Loop in FM | DS PDF p.6 (printed 636): "NRZ, NRZI, and FM coding may all be used in SDLC Loop mode"; TM PDF p.70 (printed 6-5): FM samples on both edges, the transmitter makes the mid-bit transition on the other edge | INFERRED (no page gives the mechanism) | the delay takes RxD at the receiver's quarter and three-quarter samples and drives them at the next transmit cell edge and mid edge; TxD changes hands at transmit cell edges; FM0 entry drops one boundary; the SCC adds nothing at hand-back. TestSDLCLoopFM |
 
 ## Known gaps
 
-* Rows 5, 16 OPEN; rows 1, 9, 15, 20, 23, 25-28, 30-47, 51 and 52 INFERRED in whole or part.
+* Rows 5, 16 OPEN; rows 1, 9, 15, 20, 23, 25-28, 30-47 and 51-53 INFERRED in whole or part.
 * OPEN: System Timing DS PDF p.21 (printed 651) rows 1-2, 4, 9 and 10
   are built (rows 1, 9, 15); the transmit rows 5-8 (TdTXC(REQ), TdTXC(W),
   TdTXC(DRQ), TdTXC(INT)) are not.
-* Not built: SDLC Loop in FM.
 * Local Loopback and Auto Echo are vectored in async x16 only: no sync,
   SDLC or x1 coded case, no Send Break in either mode, no /DCD toggle.
 * Not audited against the sources: SDLC, byte sync and the DPLL (the

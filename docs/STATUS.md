@@ -30,7 +30,7 @@
 | CIO vectors | `make test-cio` | 199 of 199 (53 partial, 61 hand-written) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |
 | CIO daisy-chain acknowledge | `make test-cio-iack` | 10 of 10 |
-| SCC vectors | `make test-scc` | 248 of 248 |
+| SCC vectors | `make test-scc` | 254 of 254 |
 | SCC timing | `make test-scc-timing` | 15 of 15 |
 | SCC daisy-chain acknowledge | `make test-scc-iack` | 12 of 12 |
 | SCC async receive, sender off rate | `make test-scc-async-rx` | 14 of 14 (-3% to +3%, one and two stop bits; +/-10% fails as it must) |
@@ -84,7 +84,7 @@ utilization in those files, boundary flops included.
   output, pulsed and bidirectional handshakes, Special I/O, polarity and 1's catchers, three counter/timers,
   pattern match, interrupts and the daisy chain. /AS and /DS Low together
   reset it.
-- SCC: async, SDLC, SDLC Loop (NRZ, NRZI), monosync, bisync, external sync,
+- SCC: async, SDLC, SDLC Loop (NRZ, NRZI, FM), monosync, bisync, external sync,
   BRG, DPLL, NRZ/NRZI/FM coding, Local Loopback and Auto Echo, interrupts
   and the daisy chain. /AS and /DS Low together reset it. A system top
   passes RxD, /RTxC, /TRxC, /SYNC, /DCD, /CTS and the bus strobes through
@@ -131,7 +131,8 @@ utilization in those files, boundary flops included.
 - LDI with source = destination and OUTI with port = source pointer use
   the stepped register for the element's later address: RTL order; no
   capture; the manual forbids it (CPU RefMan 1982 PDF p.135).
-- SCC: not built: SDLC Loop in FM.
+- SCC: SDLC Loop in FM is built from a best guess (INFERRED): no page
+  gives the one-bit delay or the exit in FM.
 - CPU undefined words: 4236 undefined first words take the privileged trap.
   9Cxy runs as TESTL RRx and 7B0D as MREQ R0; the real CPU runs the rest as
   some other instruction (CPU RefMan 1982 p.274, note 3), unknown which until

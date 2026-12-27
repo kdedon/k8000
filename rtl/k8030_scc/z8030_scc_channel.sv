@@ -76,6 +76,8 @@ module z8030_scc_channel (
 
   typedef enum logic [2:0] {TX_IDLE, TX_START, TX_DATA, TX_PARITY, TX_STOP} tx_state_e;
   typedef enum logic [2:0] {RX_IDLE, RX_START, RX_DATA, RX_PARITY, RX_STOP} rx_state_e;
+  // SDLC Loop: who drives TxD.
+  typedef enum logic [1:0] {LP_TX, LP_GATES, LP_DLY} lp_own_e;
 
   // ---- register inventory -------------------------------------------------
   logic [7:0]  wr [16];              // WR1, WR3-WR7, WR10-WR15; WR0 is commands, WR2 and WR9 are the chip's, WR8 is tx_buf
@@ -167,7 +169,8 @@ module z8030_scc_channel (
   logic [1:0]  sd_rx_pend;           // bits until the assembled character loads
   logic        sd_crc_on, sd_strip_prev, sd_sync_out, sync_pin;
   // SDLC Loop
-  logic        lp_on, lp_send, lp_poll, lp_bit, lp_eop;
+  logic        lp_on, lp_send, lp_poll, lp_bit, lp_eop, lp_h, lp_b;
+  lp_own_e     lp_own;
   logic [2:0]  lp_drain;
   // DPLL and line coding
   logic        dp_on, dp_search, dp_brg, dp_fm, dp_seen, dp_miss1, dp_miss2;
@@ -331,7 +334,7 @@ module z8030_scc_channel (
   // The transmitter's line: NRZI and FM drive the coded line in any x1
   // mode; Send Break holds it Low; Loop Mode off loop passes RxD through.
   logic        tx_out, rx_in;
-  assign tx_out = ((sdlc && wr[10][1] && !lp_on) ? rxd :
+  assign tx_out = ((sdlc && lp_own == LP_GATES) ? rxd :
                    (wr[10][6:5] != 2'd0 && (wr[4][3:2] == 2'b00 || wr[4][7:6] == 2'b00)) ? tx_line : txd_q)
                   & ~tx_break;
 
@@ -380,8 +383,9 @@ module z8030_scc_channel (
   logic        sd_mode, bs_mode, bs_ext, bs_load, n_sd_tx_crc_on, n_sd_crc_on;
   logic        n_sd_strip_prev, n_sd_sync_out, n_sync_pin, sync_hit;
   logic [1:0]  n_sd_rx_pend;
-  logic        n_lp_on, n_lp_send, n_lp_poll, n_lp_bit, n_lp_eop, lp_loop, lp_rep, sd_cut, bs_hold;
+  logic        n_lp_on, n_lp_send, n_lp_poll, n_lp_bit, n_lp_eop, n_lp_h, n_lp_b, lp_loop, lp_rep, sd_cut, bs_hold;
   logic [2:0]  n_lp_drain;
+  lp_own_e     n_lp_own;
   logic [15:0] sd_fill;
   logic        crc_mid;              // data written during CRC byte 1 loads over byte 2
   logic [3:0]  sd_slot;
@@ -482,7 +486,7 @@ module z8030_scc_channel (
     n_sd_strip_prev = sd_strip_prev; n_sd_sync_out = sd_sync_out; n_sync_pin = sync_pin;
     sync_hit = 1'b0;
     n_lp_on = lp_on; n_lp_send = lp_send; n_lp_poll = lp_poll; n_lp_bit = lp_bit;
-    n_lp_eop = lp_eop; n_lp_drain = lp_drain; lp_loop = 1'b0; lp_rep = 1'b0;
+    n_lp_eop = lp_eop; n_lp_h = lp_h; n_lp_b = lp_b; n_lp_own = lp_own; n_lp_drain = lp_drain; lp_loop = 1'b0; lp_rep = 1'b0;
     sd_cut = 1'b0; sd_fill = 16'h0000; crc_mid = 1'b0; sd_slot = 4'd0; bs_hold = 1'b0;
     bs_mode = 1'b0; bs_ext = 1'b0; bs_load = 1'b0; bs_n = 4'd8; bs_w = 4'd8;
     bs_win = 9'h000; bs_par_err = 1'b0;
@@ -627,7 +631,7 @@ module z8030_scc_channel (
       n_sd_tx_crc_on = 1'b0; n_sd_rx_pend = '0; n_sd_crc_on = 1'b0;
       n_sd_strip_prev = 1'b0; n_sd_sync_out = 1'b0;
       n_lp_on = 1'b0; n_lp_send = 1'b0; n_lp_poll = 1'b0; n_lp_bit = 1'b1;
-      n_lp_eop = 1'b0; n_lp_drain = 3'd0;
+      n_lp_eop = 1'b0; n_lp_h = 1'b1; n_lp_b = 1'b1; n_lp_own = LP_TX; n_lp_drain = 3'd0;
       n_dp_on = 1'b0; n_dp_search = 1'b1; n_dp_brg = 1'b0; n_dp_fm = 1'b0; n_dp_seen = 1'b0;
       n_dp_miss1 = 1'b0; n_dp_miss2 = 1'b0; n_dp_cnt = 5'd16; n_dp_adj = 2'd0; n_dp_next = 2'd0;
       n_dp_miss_n = 2'd0; n_dp_clk = 1'b0; n_dp_rx_in = 1'b1; n_dp_rxo = 1'b1; n_dp_txo = 1'b1;
@@ -1151,17 +1155,26 @@ module z8030_scc_channel (
       // The repeated line bypasses the encoder.
       lp_rep = sd_mode && (n_wr[10][1] || n_lp_on) && !n_lp_send;
       if (tsync || x1) begin
-        if (tx_edge && lp_rep) n_tx_line = n_txd;
+        if (tx_edge && lp_rep) begin
+          // The encoder stays silent until the transmitter's own first cell.
+          n_tx_line = n_txd; n_tx_raw = enc != 2'd2;
+        end
         else if (tx_edge) begin
           case (enc)
             2'd0:    n_tx_line = n_txd;
             2'd1:    n_tx_line = n_tx_line == n_txd;
             default: begin n_tx_line = ~n_tx_line; n_tx_raw = n_txd; end
           endcase
+        end else if (tx_mid && enc[1] && lp_own == LP_DLY) begin
+          // FM on the loop: the repeated cell's second half.
+          n_tx_line = n_lp_b;
         end else if (tx_mid && !lp_rep && enc[1] && n_tx_raw == (enc == 2'd2)) begin
           n_tx_line = ~n_tx_line;
         end
       end
+      // The FM loop delay carries a cell as its quarter and three-quarter
+      // samples of the RxD pin.
+      if (rx_half && sd_mode && enc[1]) n_lp_h = rxd;
       if (sd_mode || bs_mode || x1) begin
         if (rx_half && enc[1]) n_rx_prev = rx_in;
         if (rx_edge && enc == 2'd1) n_rx_prev = rx_in;
@@ -1180,7 +1193,7 @@ module z8030_scc_channel (
       // zero deletion feed the CRC checker 8 bits late and the character
       // assembler 10 bits late.
       if (rx_edge && sd_mode) begin
-        n_lp_bit = rxd;
+        n_lp_bit = enc[1] ? n_lp_h : rxd; n_lp_b = rxd;
         if (!n_wr[3][0] || dcd_off) begin
           if (!n_sd_hunt) begin
             n_sd_hunt = 1'b1;
@@ -1263,7 +1276,16 @@ module z8030_scc_channel (
       // (lp_eop: seven 1s, no flag since).
       if (sd_mode && n_lp_on && !n_wr[10][1] && !n_lp_send && n_lp_eop) begin
         n_lp_on = 1'b0; n_lp_poll = 1'b0;
+        if (!(rx_edge && n_sd_rx_ones == 4'd7)) n_lp_own = LP_TX;
       end
+      // TxD changes hands at a transmit cell edge, so FM never cuts a
+      // cell; after an EOP exit the delay keeps the line to that edge.
+      // Setting or clearing Loop Mode off loop, leaving the loop by a
+      // write and leaving SDLC act at once.
+      if (!sd_mode) n_lp_own = LP_TX;
+      else if (tx_edge) n_lp_own = n_lp_send ? LP_TX : n_lp_on ? LP_DLY : n_wr[10][1] ? LP_GATES : LP_TX;
+      else if (n_wr[10][1] && !n_lp_on && n_lp_own == LP_TX) n_lp_own = LP_GATES;
+      else if (!n_wr[10][1] && !n_lp_on && n_lp_own == LP_GATES) n_lp_own = LP_TX;
 
       // Byte sync receive: hunt for the sync on the line bits; a character
       // loads once the 8 bits from its first are in (more with parity on 8
@@ -1532,7 +1554,7 @@ module z8030_scc_channel (
     sd_tx_crc_on <= n_sd_tx_crc_on; sd_rx_pend <= n_sd_rx_pend; sd_crc_on <= n_sd_crc_on;
     sd_strip_prev <= n_sd_strip_prev; sd_sync_out <= n_sd_sync_out; sync_pin <= n_sync_pin;
     lp_on <= n_lp_on; lp_send <= n_lp_send; lp_poll <= n_lp_poll; lp_bit <= n_lp_bit;
-    lp_eop <= n_lp_eop; lp_drain <= n_lp_drain;
+    lp_eop <= n_lp_eop; lp_h <= n_lp_h; lp_b <= n_lp_b; lp_own <= n_lp_own; lp_drain <= n_lp_drain;
     dp_on <= n_dp_on; dp_search <= n_dp_search; dp_brg <= n_dp_brg; dp_fm <= n_dp_fm;
     dp_seen <= n_dp_seen; dp_miss1 <= n_dp_miss1; dp_miss2 <= n_dp_miss2; dp_cnt <= n_dp_cnt;
     dp_adj <= n_dp_adj; dp_next <= n_dp_next; dp_miss_n <= n_dp_miss_n; dp_clk <= n_dp_clk;
