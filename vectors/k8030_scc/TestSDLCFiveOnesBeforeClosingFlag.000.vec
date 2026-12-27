@@ -2288,7 +2288,7 @@ F A_DcdSync1 0
 F A_CtsSync0 0
 F A_CtsSync1 0
 F A_ExtLatchClosed 1
-F A_UnderrunLatch 1
+F A_UnderrunLatch 0
 F A_PendingWR0 0
 F A_PendingWR0Cmd 0
 F A_PrevRTxC 0

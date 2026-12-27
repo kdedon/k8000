@@ -30,7 +30,7 @@
 | CIO vectors | `make test-cio` | 199 of 199 (53 partial, 61 hand-written) |
 | CIO timing | `make test-cio-timing` | 19 of 19 |
 | CIO daisy-chain acknowledge | `make test-cio-iack` | 10 of 10 |
-| SCC vectors | `make test-scc` | 254 of 254 |
+| SCC vectors | `make test-scc` | 255 of 255 |
 | SCC timing | `make test-scc-timing` | 15 of 15 |
 | SCC daisy-chain acknowledge | `make test-scc-iack` | 12 of 12 |
 | SCC async receive, sender off rate | `make test-scc-async-rx` | 14 of 14 (-3% to +3%, one and two stop bits; +/-10% fails as it must) |
@@ -158,4 +158,4 @@ utilization in those files, boundary flops included.
 | MMU | 90 | |
 | FPU | 1382 pin + 20 Data Processor + 474 system + decode digests | 1 `X unsupported`; dp 15 MB, queue sweeps 18 MB |
 | CIO | 199 | 53 `X partial`; 61 hand-written |
-| SCC | 232 | 179 pure pin-seam (`F POKES 0`) |
+| SCC | 255 | 202 pure pin-seam (`F POKES 0`) |
