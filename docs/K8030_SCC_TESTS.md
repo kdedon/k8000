@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (246 files from 165 tests); make fragment
+`vectors/k8030_scc/*.vec` (248 files from 166 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -213,7 +213,7 @@ vector, except the controls named, fails on the RTL before its change.
 
 ## What is covered
 
-246 files from 165 tests, all PASS. 193 are pure pin vectors (`F POKES
+248 files from 166 tests, all PASS. 195 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
