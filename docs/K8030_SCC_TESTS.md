@@ -4,7 +4,7 @@
 
 RTL `rtl/k8030_scc/z8030_scc.sv` + `z8030_scc_channel.sv`; replay harness
 `tb/k8030_scc/tb_scc.cpp` with `scc_access.h`; vectors
-`vectors/k8030_scc/*.vec` (237 files from 160 tests); make fragment
+`vectors/k8030_scc/*.vec` (240 files from 161 tests); make fragment
 `mk/k8030_scc.mk`.
 
 Sources: z8030_scc.pdf (= 1985 data book pp.631-652); 1988 Z8000 Family
@@ -213,7 +213,7 @@ vector, except the controls named, fails on the RTL before its change.
 
 ## What is covered
 
-237 files from 160 tests, all PASS. 184 are pure pin vectors (`F POKES
+240 files from 161 tests, all PASS. 187 are pure pin vectors (`F POKES
 0`); 53 set the chip up by poke, then run on the pins (TestTickPinsStartBitIsAFullBitWide
 alone is 40, one per phase offset).
 
@@ -228,7 +228,7 @@ alone is 40, one per phase offset).
 | Tx Underrun/EOM | TestPins_ResetEOMNeedsTxEnable, TestPins_ResetEOMNeedsTxEnableAsync, TestPins_ResetEOMWithTxEnable, TestPins_TxDisableSetsEOM, TestPins_TxDisableEOMAlreadySet, TestPins_SendAbortAsync |
 | async transmit | TestTickPinsTXShiftsOut, TestTickPinsTXAdvancesSerialFSM, TestPins_TX_8N1_x16, TestPins_TX_7E2_x1_Underrun, TestPins_TX_BackToBack, TestPins_TxDisableCompletesCharacter, TestPins_SendBreak, TestPins_SendBreakAtBitCells, TestPins_OneAndAHalfStopBits (3), TestPins_TxFiveOrLessAsync, TestPins_TxFiveOrLessAsyncParity |
 | async receive | TestTickPinsRXDelivers, TestTickPinsStartBitIsAFullBitWide (40), TestPins_RX_8N1_x16, TestPins_RX_FIFOOverrunLatchesAtTop, TestPins_RX_ParityAndFramingErrors, TestPins_RX_BreakLoadsOneNull, TestPins_RX_OneStopBitChecked, TestPins_RX_ShortCharFill, TestPins_RxAllCharsNoLock, TestPins_AsyncErrorResetUnlockedParity, TestPins_RxLockedFIFOOverruns, TestPins_RxSpecialLocksFIFO, TestPins_LoopbackTxToRx, TestPins_AsyncRxOnBRGFall, TestPins_AsyncStartGlitchHalfBit |
-| SDLC and SDLC Loop | TestSDLC* (34 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx, TestPins_SDLCTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SDLCTxIPNoResetAroundCRC, TestPins_SDLCTxEOMNoCRC, TestPins_SDLCTxWriteDuringCRC, TestPins_SDLCTxFiveOrLess, TestPins_SDLCRR1HeldAfterCRCError, TestPins_SDLCRR1NextFrameUpdates, TestPins_RR1EOFResetOutsideSDLC, TestPins_SDLCErrorResetUnlockedHead, TestPins_SDLCErrorResetLosesSpecial |
+| SDLC and SDLC Loop | TestSDLC* (37 files), TestPins_SDLCParityRx, TestPins_SDLCParityTx, TestPins_SDLCTxTBEAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SDLCTxIPNoResetAroundCRC, TestPins_SDLCTxEOMNoCRC, TestPins_SDLCTxWriteDuringCRC, TestPins_SDLCTxFiveOrLess, TestPins_SDLCRR1HeldAfterCRCError, TestPins_SDLCRR1NextFrameUpdates, TestPins_RR1EOFResetOutsideSDLC, TestPins_SDLCErrorResetUnlockedHead, TestPins_SDLCErrorResetLosesSpecial |
 | monosync, bisync, external sync | TestSync* (22 files), TestPins_SyncLoopX21, TestPins_SyncCrystalOption, TestPins_SyncTxTBEAroundCRC, TestPins_SyncTxWriteDuringCRC, TestPins_BSyncRR1CRCHeld |
 | DPLL, NRZI, FM | TestDPLL*, TestEncode* (16 files), TestPins_RR10MissNRZI |
 
@@ -337,6 +337,7 @@ source is silent; the reading taken is stated.
 | 47 | Error Reset with an unheld character at the FIFO exit | TM PDF p.78 (printed 7-3) WR0 Error Reset; TM PDF p.95 (printed 7-20) RR1 D7, D6 | SPEC; INFERRED (still clear after the character is read out) | End of Frame, CRC/framing error, overrun and parity of the exit character read 0 after Error Reset, in the FIFO (also when a later character arrives) and after it is read. In First Char or Special and Special Only, an unread special character at the exit is lost. TestPins_SDLCErrorResetUnlockedHead, TestPins_AsyncErrorResetUnlockedParity, TestPins_SDLCErrorResetLosesSpecial |
 | 48 | Write delay and buffer-state timing | DS PDF p.21 (printed 651) row 8 TdTXC(INT) 4-6 TcPC; DS PDF p.18 (printed 648) row 27 TdDSr(REQ) 5TcPC+300 ns; TM PDF p.26 (printed 3-1) recovery time; TM PDF p.28 (printed 3-3) reset stretch; TM PDF p.45 (printed 4-10): the registers "are not written during the actual access, but are de-layed by some number of PCLK cycles"; TM PDF p.92 (printed 7-17) WR14 D2: "four to five PCLK cycles after the rising edge of DS"; TM PDF p.46 Fig 4-5; TM PDF p.40 (printed 4-5) 4.2.2 (Tx IP only while enabled); TM PDF p.94 (printed 7-19) RR0 D6 in async | SPEC (WR8 write delay, Tx IP with WR1 D1); INFERRED (other writes at the end of the recovery time; the WR9 reset stretch count; the rise in the window; the async idle load at the next transmit clock; /W//REQ held full while a WR8 write is queued; async D6 read of p.94) | a WR8 write takes effect at the fifth PCLK rise after its /DS rise, any other write at the fourth after its /DS fall, in order, for the whole chip; a WR8 write fills RR0 D2, clears Tx IP and All Sent there. A load shows the buffer empty (RR0 D2, Tx IP with WR1 D1, /DTR//REQ) at S+4 async, S+5 sync (S the load's transmit clock, one PCLK later on the BRG or DPLL), /W//REQ one PCLK later; a landing write cancels a pending empty. An async idle transmitter loads at a transmit clock edge; an async underrun does not set RR0 D6. TestPins_TxInterrupt, TestPins_TX_7E2_x1_Underrun, TestPins_DTRReqAsync, TestPins_WReqWaitTx |
 | 49 | Tx Underrun/EOM at the CRC or abort load | TM PDF p.62 (printed 5-13) SDLC: "When the CRC or abort is loaded into the Transmit Shift register for transmission, the SCC will set the Tx Underrun/EOM bit"; TM PDF p.57 (printed 5-8) byte sync, the same for the CRC; UM0109 PDF p.47 (printed 2-28) Fig 2-20: TBE falls and Tx Underrun/EOM rises together as the CRC loads; DS PDF p.21 (printed 651) row 8 TdTXC(INT) 4-6 TcPC | SPEC (set at the load); INFERRED (the rise in the window, shared with the TBE clear) | an underrun with the latch reset sets RR0 D6, and raises its External/Status interrupt, at the PCLK rise where RR0 D2 clears for the CRC, abort or no-CRC flag load (row 48's delay); Send Abort, disabling the transmitter and the resets set it at once. TestPins_SDLCTxIPNoResetAroundCRC, TestPins_SDLCTxTBEAroundAbort, TestPins_SyncTxTBEAroundCRC, TestSyncTxUnderrunNoCRC, TestPins_SDLCTxEOMNoCRC |
+| 50 | Leaving SDLC Loop with Loop Mode cleared | TM PDF p.64 (printed 5-15), UM010901 PDF p.106 (printed 4-31): "as soon as an EOP is received, or immediately, if the receiver is already in Hunt mode because of the receipt of an EOP"; TM PDF p.88 (printed 7-13) WR10 D1: "waits for the next EOP to go off loop"; against: TM PDF p.23 (printed 2-8) "immediately disconnects" | SPEC | on loop, not sending, with WR10 D1 clear: off loop (RR10 D1 = 0, TxD the transmitter's) at the seventh 1 of an EOP, or at once while in the Hunt an EOP started (no flag since, receiver not disabled since); Hunt from WR3 Enter Hunt or a disabled receiver does not count, and a WR3 Enter Hunt leaves the EOP's Hunt standing. TestSDLCLoopExit, TestSDLCLoopExitInHunt |
 
 ## Known gaps
 

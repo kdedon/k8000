@@ -167,7 +167,7 @@ module z8030_scc_channel (
   logic [1:0]  sd_rx_pend;           // bits until the assembled character loads
   logic        sd_crc_on, sd_strip_prev, sd_sync_out, sync_pin;
   // SDLC Loop
-  logic        lp_on, lp_send, lp_poll, lp_bit, lp_conv;
+  logic        lp_on, lp_send, lp_poll, lp_bit, lp_conv, lp_eop;
   logic [2:0]  lp_drain;
   // DPLL and line coding
   logic        dp_on, dp_search, dp_brg, dp_fm, dp_seen, dp_miss1, dp_miss2;
@@ -380,7 +380,7 @@ module z8030_scc_channel (
   logic        sd_mode, bs_mode, bs_ext, bs_load, n_sd_tx_crc_on, n_sd_crc_on;
   logic        n_sd_strip_prev, n_sd_sync_out, n_sync_pin, sync_hit;
   logic [1:0]  n_sd_rx_pend;
-  logic        n_lp_on, n_lp_send, n_lp_poll, n_lp_bit, n_lp_conv, lp_loop, lp_rep, sd_cut, bs_hold;
+  logic        n_lp_on, n_lp_send, n_lp_poll, n_lp_bit, n_lp_conv, n_lp_eop, lp_loop, lp_rep, sd_cut, bs_hold;
   logic [2:0]  n_lp_drain;
   logic [15:0] sd_fill;
   logic        crc_mid;              // data written during CRC byte 1 loads over byte 2
@@ -482,7 +482,7 @@ module z8030_scc_channel (
     n_sd_strip_prev = sd_strip_prev; n_sd_sync_out = sd_sync_out; n_sync_pin = sync_pin;
     sync_hit = 1'b0;
     n_lp_on = lp_on; n_lp_send = lp_send; n_lp_poll = lp_poll; n_lp_bit = lp_bit;
-    n_lp_conv = lp_conv; n_lp_drain = lp_drain; lp_loop = 1'b0; lp_rep = 1'b0;
+    n_lp_conv = lp_conv; n_lp_eop = lp_eop; n_lp_drain = lp_drain; lp_loop = 1'b0; lp_rep = 1'b0;
     sd_cut = 1'b0; sd_fill = 16'h0000; crc_mid = 1'b0; sd_slot = 4'd0; bs_hold = 1'b0;
     bs_mode = 1'b0; bs_ext = 1'b0; bs_load = 1'b0; bs_n = 4'd8; bs_w = 4'd8;
     bs_win = 9'h000; bs_par_err = 1'b0;
@@ -627,7 +627,7 @@ module z8030_scc_channel (
       n_sd_tx_crc_on = 1'b0; n_sd_rx_pend = '0; n_sd_crc_on = 1'b0;
       n_sd_strip_prev = 1'b0; n_sd_sync_out = 1'b0;
       n_lp_on = 1'b0; n_lp_send = 1'b0; n_lp_poll = 1'b0; n_lp_bit = 1'b1;
-      n_lp_conv = 1'b0; n_lp_drain = 3'd0;
+      n_lp_conv = 1'b0; n_lp_eop = 1'b0; n_lp_drain = 3'd0;
       n_dp_on = 1'b0; n_dp_search = 1'b1; n_dp_brg = 1'b0; n_dp_fm = 1'b0; n_dp_seen = 1'b0;
       n_dp_miss1 = 1'b0; n_dp_miss2 = 1'b0; n_dp_cnt = 5'd16; n_dp_adj = 2'd0; n_dp_next = 2'd0;
       n_dp_miss_n = 2'd0; n_dp_clk = 1'b0; n_dp_rx_in = 1'b1; n_dp_rxo = 1'b1; n_dp_txo = 1'b1;
@@ -936,7 +936,7 @@ module z8030_scc_channel (
       // and the receiver's next character boundary put the transmitter on
       // (lp_on), for as long as Loop Mode and Tx Enable stay set.
       if (!sd_mode) begin
-        n_lp_send = 1'b0; n_lp_conv = 1'b0; n_lp_drain = 3'd0;
+        n_lp_send = 1'b0; n_lp_conv = 1'b0; n_lp_eop = 1'b0; n_lp_drain = 3'd0;
         if (!(bs_mode && !bs_ext && n_wr[10][1] && n_wr[5][3])) begin
           n_lp_on = 1'b0; n_lp_poll = 1'b0;
         end
@@ -1187,7 +1187,7 @@ module z8030_scc_channel (
             n_sd_hunt = 1'b1;
             if (n_wr[15][4]) `SCC_EXT_RAISE
           end
-          n_sd_in_frame = 1'b0; n_sd_rx_ones = 4'd0; n_sd_rx_raw = 8'h00;
+          n_sd_in_frame = 1'b0; n_sd_rx_ones = 4'd0; n_sd_rx_raw = 8'h00; n_lp_eop = 1'b0;
         end else begin
           sd_b = rx_dec;
           n_sd_rx_raw = {sd_b, n_sd_rx_raw[7:1]};
@@ -1199,7 +1199,7 @@ module z8030_scc_channel (
             if (n_wr[15][7]) `SCC_BRK_RAISE
           end
           if (n_sd_rx_ones == 4'd7) begin
-            n_rx_break = 1'b1;
+            n_rx_break = 1'b1; n_lp_eop = 1'b1;
             if (n_wr[15][7]) `SCC_BRK_RAISE
             if (!n_sd_hunt) begin
               n_sd_hunt = 1'b1;
@@ -1209,13 +1209,10 @@ module z8030_scc_channel (
           end
           rx_crc_pre = n_sd_hunt;
           // Loop: Go Active On Poll and an EOP (the seventh 1) go on loop;
-          // on loop a flag then an EOP with it set take the loop. With Loop
-          // Mode cleared the channel leaves at an EOP, or at once in one.
+          // on loop a flag then an EOP with it set take the loop.
           if (n_wr[10][1] || n_lp_on) begin
-            if (n_lp_send) ;
-            else if (!n_wr[10][1] && n_sd_rx_ones >= 4'd7) begin
-              n_lp_on = 1'b0; n_lp_poll = 1'b0;
-            end else if (n_sd_rx_ones == 4'd7 && !n_lp_on) n_lp_on = n_wr[10][4];
+            if (n_lp_send || !n_wr[10][1] && n_sd_rx_ones >= 4'd7) ;
+            else if (n_sd_rx_ones == 4'd7 && !n_lp_on) n_lp_on = n_wr[10][4];
             else if (n_sd_rx_ones == 4'd7) begin
               n_lp_send = n_lp_poll && n_wr[10][4]; n_lp_conv = n_lp_send; n_lp_poll = 1'b0;
             end else if (n_lp_on && n_sd_rx_raw == n_wr[7]) n_lp_poll = 1'b1;
@@ -1237,7 +1234,7 @@ module z8030_scc_channel (
             end
           end
           if (n_sd_rx_raw == n_wr[7]) begin
-            sync_hit = 1'b1;
+            sync_hit = 1'b1; n_lp_eop = 1'b0;
             if (n_sd_hunt) begin
               n_sd_hunt = 1'b0;
               if (n_wr[15][4]) `SCC_EXT_RAISE
@@ -1260,6 +1257,12 @@ module z8030_scc_channel (
             end
           end
         end
+      end
+      // With Loop Mode cleared and not sending, the channel leaves the loop
+      // at an EOP, or at once while still in the Hunt an EOP started
+      // (lp_eop: seven 1s, no flag since).
+      if (sd_mode && n_lp_on && !n_wr[10][1] && !n_lp_send && n_lp_eop) begin
+        n_lp_on = 1'b0; n_lp_poll = 1'b0;
       end
 
       // Byte sync receive: hunt for the sync on the line bits; a character
@@ -1529,7 +1532,7 @@ module z8030_scc_channel (
     sd_tx_crc_on <= n_sd_tx_crc_on; sd_rx_pend <= n_sd_rx_pend; sd_crc_on <= n_sd_crc_on;
     sd_strip_prev <= n_sd_strip_prev; sd_sync_out <= n_sd_sync_out; sync_pin <= n_sync_pin;
     lp_on <= n_lp_on; lp_send <= n_lp_send; lp_poll <= n_lp_poll; lp_bit <= n_lp_bit;
-    lp_conv <= n_lp_conv; lp_drain <= n_lp_drain;
+    lp_conv <= n_lp_conv; lp_eop <= n_lp_eop; lp_drain <= n_lp_drain;
     dp_on <= n_dp_on; dp_search <= n_dp_search; dp_brg <= n_dp_brg; dp_fm <= n_dp_fm;
     dp_seen <= n_dp_seen; dp_miss1 <= n_dp_miss1; dp_miss2 <= n_dp_miss2; dp_cnt <= n_dp_cnt;
     dp_adj <= n_dp_adj; dp_next <= n_dp_next; dp_miss_n <= n_dp_miss_n; dp_clk <= n_dp_clk;
