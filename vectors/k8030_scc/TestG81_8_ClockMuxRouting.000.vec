@@ -489,7 +489,6 @@ F A_SDLC_LoopOn 0
 F A_SDLC_LoopSend 0
 F A_SDLC_LoopPoll 0
 F A_SDLC_LoopBit 1
-F A_SDLC_LoopConv 0
 F A_SDLC_LoopDrain 0
 F A_DPLL_On 0
 F A_DPLL_Search 1
@@ -587,7 +586,6 @@ F B_SDLC_LoopOn 0
 F B_SDLC_LoopSend 0
 F B_SDLC_LoopPoll 0
 F B_SDLC_LoopBit 1
-F B_SDLC_LoopConv 0
 F B_SDLC_LoopDrain 0
 F B_DPLL_On 0
 F B_DPLL_Search 1

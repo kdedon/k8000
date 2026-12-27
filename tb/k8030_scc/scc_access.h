@@ -26,7 +26,7 @@
 //     sd_tx_crc sd_tx_pipe sd_hunt sd_rx_raw sd_rx_ones sd_in_frame sd_rx_hist
 //     sd_rx_nb sd_rx_cnt sd_rx_chars sd_rx_crc sd_residue sd_tx_crc_on
 //     sd_rx_pend sd_crc_on sd_strip_prev sd_sync_out lp_on lp_send lp_poll lp_bit
-//     lp_conv lp_drain hunt_latch sync_pin
+//     lp_drain hunt_latch sync_pin
 //     dp_on dp_search dp_brg dp_fm dp_cnt dp_adj dp_seen dp_next dp_miss_n
 //     dp_miss1 dp_miss2 dp_clk dp_rx_in dp_rxo dp_txo tx_line tx_raw rx_prev
 //     tbe_hold
@@ -131,7 +131,6 @@ struct SccAccess {
         FIELD(P "SDLC_LoopSend",  r->H##lp_send) \
         FIELD(P "SDLC_LoopPoll",  r->H##lp_poll) \
         FIELD(P "SDLC_LoopBit",   r->H##lp_bit) \
-        FIELD(P "SDLC_LoopConv",  r->H##lp_conv) \
         FIELD(P "SDLC_LoopDrain", r->H##lp_drain) \
         FIELD(P "HuntLatch",      r->H##hunt_latch) \
         FIELD(P "SyncPin",        r->H##sync_pin) \
