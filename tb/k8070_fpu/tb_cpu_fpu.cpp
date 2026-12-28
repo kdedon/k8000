@@ -148,6 +148,7 @@ int main(int argc, char** argv) {
         else if (a == "--slowd" && i + 1 < argc) slowd = atoi(argv[++i]);
         else if (a == "--mclk" && i + 1 < argc) mclkPat = argv[++i];
         else if (a.size() > 1 && a[0] == '-' && a[1] == '-') { fprintf(stderr, "unknown option %s\n", a.c_str()); return 4; }
+        else if (a[0] == '+') continue;  // Verilator plusarg
         else vecPath = a;
     }
     if (vecPath.empty()) { fprintf(stderr, "usage: tb_cpu_fpu <file.vec> [--context N] [--vcd f] [--quiet] [--stop-first] [--no-final] [--mclk P] [--fastd | --slowd N]\n"); return 4; }

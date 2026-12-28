@@ -41,11 +41,12 @@ make build-fpu        # obj_dir/tb_fpu/tb_fpu
 make test-fpu         # replay every fpu vector, pass/fail + shortest failing
 make fpu ONLY=TestName [VCD=1] [CONTEXT=N] [MCLK=P]   # one vector, full context table
 make ladder-fpu       # every vector, shortest first, with status
-make test-fpu-timing  # the specification bench (72 checks; docs/TIMING_TESTS.md)
+make test-fpu-timing  # the specification bench (80 checks; docs/TIMING_TESTS.md)
+make test-fpu-fmem    # the timing bench with a read of the row written the clock before undefined
 make test-fpu-dp [ONLY=add,cmp,...] [MCLK=P]   # the Data Processor alone, every dp record
 make test-cpu-fpu     # RTL CPU + FPU on one board, every system vector, Z8001 then Z8002
 make cpu-fpu ONLY=TestName[.Z8001.000] [VCD=1] [CONTEXT=N] [MCLK=P]   # one system vector
-make test-fpu-fastd   # every fpu and system vector with CLK.D rising every master clock (final state, memory, driven words)
+make test-fpu-fastd   # every fpu and system vector with CLK.D rising every master clock (final state, memory, driven words), +fmem_corrupt
 make test-fpu-slowd   # the same with CLK.D at 1/8 and 1/12 of CLK.I; the bench stops the CPU on /BSY
 ```
 
@@ -226,7 +227,7 @@ template, word 1 nibble and operation code.
   CPU registers included.
 * `make test-fpu-enc`: 65536 IF1 words and 7 templates x 16 x 65536 word 2s
   (7168 digests).
-* `make test-fpu-timing`: 72 checks.
+* `make test-fpu-timing`: 80 checks.
 * `make test-fpu-dp`: 123,209 of 123,209 records over the 11 groups.
 
 ### Assumed

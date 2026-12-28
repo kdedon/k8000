@@ -94,8 +94,49 @@ module z8070_dp
     if (f_we) f_mem[f_waddr] <= f_wdata;
   end
 
+  // no_rw_check leaves a read of the row written the clock before
+  // undefined: forward the last write. A read in the write clock is not
+  // used.
+  // Justification: (reg-a) the last write.
+  logic        lw_we;
+  logic [3:0]  lw_addr;
+  logic [79:0] lw_data;
+  logic        lw_hit, lw_fwd;
+  logic [79:0] f_rd;
+  logic        fm_off;      // sim: forward off
+  logic [79:0] fm_x;        // sim: bits flipped in an undefined read
+
   always_ff @(posedge clk) begin
-    if (f_re) f_rdata <= f_mem[f_raddr];
+    lw_we   <= f_we;
+    lw_addr <= f_waddr;
+    lw_data <= f_wdata;
+  end
+
+`ifdef VERILATOR
+  // +fmem_corrupt: random bits for a read of the row written this clock
+  // or the clock before. +fmem_nobypass: no forward.
+  bit          fm_corrupt;
+  logic [79:0] fm_rnd;
+
+  initial begin
+    fm_corrupt = $test$plusargs("fmem_corrupt") != 0;
+    fm_off     = $test$plusargs("fmem_nobypass") != 0;
+  end
+
+  always_ff @(posedge clk) if (fm_corrupt) fm_rnd <= {fm_rnd[47:0], $urandom()};
+
+  assign fm_x = fm_corrupt && (lw_hit || (f_we && f_waddr == f_raddr)) ? fm_rnd : 80'h0;
+`else
+  assign fm_off = 1'b0;
+  assign fm_x   = 80'h0;
+`endif
+
+  assign lw_hit = lw_we && lw_addr == f_raddr;
+  assign lw_fwd = lw_hit && !fm_off;
+  assign f_rd   = f_mem[f_raddr] ^ fm_x;
+
+  always_ff @(posedge clk) begin
+    if (f_re) f_rdata <= lw_fwd ? lw_data : f_rd;
   end
 
 

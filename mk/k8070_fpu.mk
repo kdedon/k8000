@@ -74,6 +74,17 @@ $(OBJ)/tb_fpu_timing/tb_fpu_timing: $(FPU_SRCS) tb/k8070_fpu/tb_fpu_timing.sv
 test-fpu-timing: $(OBJ)/tb_fpu_timing/tb_fpu_timing
 	@scripts/run_sv_bench.sh $(OBJ)/tb_fpu_timing/tb_fpu_timing
 
+# +fmem_corrupt: a register file read of the row written that clock or the
+# clock before returns random bits. The timing bench must pass, and fail
+# its back-to-back checks without the last-write forward (+fmem_nobypass).
+CHIP_TEST += test-fpu-fmem
+.PHONY: test-fpu-fmem
+test-fpu-fmem: $(OBJ)/tb_fpu_timing/tb_fpu_timing
+	@scripts/run_sv_bench.sh -t 1 $< +fmem_corrupt
+	@out=$$(timeout $${K8000_TIMEOUT:-1800} $< +fmem_corrupt +fmem_nobypass 2>&1); \
+	  n=$$(printf '%s\n' "$$out" | grep -c '^  FAIL  fast clocks: FADD F0,F1 then .*reads the new F0'); \
+	  echo "negative control, no forward: $$n back-to-back checks fail (4 expected)"; [ "$$n" -eq 4 ]
+
 # ---- Data Processor bench (C++) --------------------------------------------
 $(FPU_DP_TB): $(FPU_DP_SRCS) tb/k8070_fpu/tb_fpu_dp.cpp
 	@mkdir -p $(dir $@)
@@ -112,12 +123,13 @@ cpu-fpu: $(OBJ)/tb_cpu_fpu_z8001/tb_cpu_fpu_z8001 $(OBJ)/tb_cpu_fpu_z8002/tb_cpu
 	@scripts/run_vectors.sh cpu-fpu --one "$(ONLY)" $(if $(VCD),--vcd,) $(if $(CONTEXT),--context $(CONTEXT),) $(if $(MCLK),--mclk $(MCLK),)
 
 # ---- fast CLK.D pass ---------------------------------------------------------
-#   make test-fpu-fastd   every FPU and CPU+FPU vector with CLK.D rising every master clock
+#   make test-fpu-fastd   every FPU and CPU+FPU vector with CLK.D rising every master clock,
+#                         register file under +fmem_corrupt
 CHIP_TEST += test-fpu-fastd
 .PHONY: test-fpu-fastd
 
 test-fpu-fastd: $(FPU_TB) $(OBJ)/tb_cpu_fpu_z8001/tb_cpu_fpu_z8001 $(OBJ)/tb_cpu_fpu_z8002/tb_cpu_fpu_z8002
-	@scripts/run_vectors.sh fastd
+	@K8000_TB_FLAGS="$${K8000_TB_FLAGS:-} +fmem_corrupt" scripts/run_vectors.sh fastd
 
 # ---- slow CLK.D pass ---------------------------------------------------------
 #   make test-fpu-slowd   every FPU and CPU+FPU vector with CLK.D at 1/8 and 1/12 of CLK.I

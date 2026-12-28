@@ -35,10 +35,11 @@
 | SCC daisy-chain acknowledge | `make test-scc-iack` | 12 of 12 |
 | SCC async receive, sender off rate | `make test-scc-async-rx` | 14 of 14 (-3% to +3%, one and two stop bits; +/-10% fails as it must) |
 | FPU vectors | `make test-fpu` | 1381 pass, 1 skip (`X`) |
-| FPU timing | `make test-fpu-timing` | 72 of 72 (reset, snoop, drive windows, the store wait, /BSY at the STOP samples in both overlap modes, queued operations, FRDIV, FRVSUB, FCPF and FCPFX, and /ABORT with CLK.I and CLK.D at the master clock, the acknowledge: IEO, vector window, SV, NV, DLC; the lost-word count) |
+| FPU timing | `make test-fpu-timing` | 80 of 80 (reset, snoop, drive windows, the store wait, /BSY at the STOP samples in both overlap modes, queued operations, FRDIV, FRVSUB, FCPF and FCPFX, /ABORT and back-to-back operations with CLK.I and CLK.D at the master clock, the acknowledge: IEO, vector window, SV, NV, DLC; the lost-word count) |
+| FPU register file, undefined read after a write | `make test-fpu-fmem` | timing bench 80 of 80 under `+fmem_corrupt`; without the forward 4 back-to-back checks fail, as they must |
 | FPU decode table | `make test-fpu-enc` | PASS, every IF1 word and every template x word 1 bits 7:4 x word 2 |
 | FPU Data Processor | `make test-fpu-dp` | add 61487 of 61487, load 11 of 11, sign 18 of 18, cmp 3087 of 3087, mul 24541 of 24541, div 32867 of 32867, sqrt 457 of 457, rem 345 of 345, fint 255 of 255, conv 77 of 77, bcd 64 of 64 (results, flags, reason, R bit, compare code, CLK.D count) |
-| FPU and CPU+FPU, CLK.D every master clock | `make test-fpu-fastd` | at `--mclk 1` and `1,2,1,3`: fpu 1379 pass, 3 skip; system 468 pass, 6 skip (final state but PC2, memory, driven words; skips: one internal-state poke, eight files with speed-dependent outcomes) |
+| FPU and CPU+FPU, CLK.D every master clock | `make test-fpu-fastd` | under `+fmem_corrupt`, at `--mclk 1` and `1,2,1,3`: fpu 1379 pass, 3 skip; system 468 pass, 6 skip (without the forward 280 fail; final state but PC2, memory, driven words; skips: one internal-state poke, eight files with speed-dependent outcomes) |
 | FPU and CPU+FPU, CLK.D at 1/8 and 1/12 of CLK.I | `make test-fpu-slowd` | at `--mclk 1` and `1,2,1,3`: fpu 1380 pass, 2 skip; system 474 pass |
 | CPU and FPU on one board | `make test-cpu-fpu` | Z8001 457 of 457, Z8002 17 of 17 (CPU pins, CPU inputs where sampled, FPU outputs, memory writes; final CPU, FPU and memory) |
 | Vectors at other master-clock patterns | `make test-mclk` | MMU, SCC, CIO, FPU and CPU+FPU as above at `--mclk 1`, `2`, `1,3`, `3,1,2`; FPU and CPU+FPU also at `3` and `4` |

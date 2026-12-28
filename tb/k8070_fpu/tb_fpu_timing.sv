@@ -57,6 +57,25 @@ module tb_fpu_timing;
     if (dut.u_ip.dp_start) nstart = nstart + 1;
   end
 
+  // Reads of the row written the clock before, by the read address's
+  // route: 0 Data Processor busy, 1 promotion, 2 promoted in the done
+  // clock, 3 promoted start, 4 word 2 or held, 5 other.
+  logic [5:0]  lw_route = '0;
+  int unsigned same_clk_rd = 0;
+  always @(negedge clk) begin
+    #2;
+    if (dut.u_dp.lw_hit && dut.u_ip.f_re) begin
+      if (dut.dp_busy)                         lw_route[0] = 1'b1;
+      else if (dut.u_ip.promote && dut.u_ip.q_dp) lw_route[1] = 1'b1;
+      else if (dut.u_ip.pwait_q)               lw_route[2] = 1'b1;
+      else if (dut.u_ip.pstart_q)              lw_route[3] = 1'b1;
+      else if (dut.u_ip.at_w2 || dut.u_ip.hld) lw_route[4] = 1'b1;
+      else                                     lw_route[5] = 1'b1;
+    end
+    if (dut.u_ip.f_we && dut.u_ip.f_re && dut.u_ip.f_waddr == dut.u_ip.f_raddr)
+      same_clk_rd = same_clk_rd + 1;
+  end
+
   int unsigned checks, fails;
   task automatic ck(input bit ok, input string name, input string cite, input string detail);
     checks = checks + 1;
@@ -602,6 +621,48 @@ module tb_fpu_timing;
          "p.535 execution appears linear", $sformatf("state %0d, flags %02h", dut.u_ip.state_q,
          dut.u_ip.cmp_byte));
     end
+    // FADD F0,F1, then FADD or FMUL F0,F2 0-79 master clocks later: direct,
+    // queued, held behind a queued FSETFLG, or early (No Overlap, IF1 not
+    // waiting for /BSY). Some start routes read F0 in the clock after its
+    // write; +fmem_corrupt makes that read undefined.
+    for (int mode = 0; mode < 4; mode++)
+      for (int op = 0; op < 2; op++) begin
+        int bad = 0;
+        logic [5:0] seen = '0;
+        for (int gap = 0; gap < 80; gap++) begin
+          reset_with_sc(mode == 1 || mode == 2 ? SC_INTERMEDIATE : 32'h0);
+          dut.u_dp.f_mem[0] = ONE;
+          dut.u_dp.f_mem[1] = 80'h4000_8000_0000_0000_0000;  // 2.0
+          dut.u_dp.f_mem[2] = 80'h4000_8000_0000_0000_0000;
+          bus_cycle(ST_IF1, 16'h8E04, 16'h8E04);              // FADD F0,F1
+          bus_cycle(ST_PROG, 16'h4180, 16'h4180);
+          if (mode == 2) begin
+            bus_cycle(ST_IF1, IF1_INT, IF1_INT);
+            bus_cycle(ST_PROG, W2_FSETFLG_01, W2_FSETFLG_01);
+          end
+          repeat (gap) clk_cycle();
+          if (mode == 0) while (!bsy_n) clk_cycle();
+          lw_route = '0;
+          bus_cycle(ST_IF1, 16'h8E04, 16'h8E04);              // FADD / FMUL F0,F2
+          bus_cycle(ST_PROG, op ? 16'h42B0 : 16'h4280, op ? 16'h42B0 : 16'h4280);
+          repeat (200) clk_cycle();
+          seen |= lw_route;
+          if (dut.u_dp.f_mem[0] != (op ? 80'h4001_C000_0000_0000_0000 : FIVE)) begin
+            if (bad == 0)
+              $display("          gap %0d: F0 %020h F2 %020h, last-write reads by route %06b", gap,
+                       dut.u_dp.f_mem[0], dut.u_dp.f_mem[2], lw_route);
+            bad++;
+          end
+        end
+        ck(bad == 0 && (mode == 0 || mode == 2 || seen[2]),
+           {"fast clocks: FADD F0,F1 then ",
+            mode == 1 ? "queued " : mode == 2 ? "held " : mode == 3 ? "early " : "", op ? "FMUL" : "FADD",
+            " F0,F2 at gaps 0-79 reads the new F0"},
+           "p.535 execution appears linear",
+           $sformatf("%0d of 80 wrong, last-write reads by route %06b", bad, seen));
+        $display("          last-write reads by route %06b", seen);
+      end
+    $display("          reads of the row written that clock: %0d", same_clk_rd);
     fast = 1'b0;
     clki_rise = 1'b0; clki_fall = 1'b0; clkd_rise = 1'b0;
 
